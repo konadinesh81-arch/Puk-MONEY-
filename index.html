@@ -507,9 +507,9 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username: u, password: p })
         });
-        if (res.ok) {
-          const data = await res.json();
-          authToken = data.token || "";
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.token) {
+          authToken = data.token;
           localStorage.setItem(TOKEN_KEY, authToken);
           db.users[data.username] = {
             username: data.username,
@@ -526,24 +526,24 @@
           return;
         }
         if (res.status === 401) {
-          errEl.innerText = "Invalid username or password";
+          errEl.innerText = data.error || "Invalid username or password";
           return;
         }
-        errEl.innerText = `Server error (${res.status}). Check Render logs.`;
+        errEl.innerText = data.error || `Server error (${res.status}). Check Render logs.`;
         return;
       } catch (e) {
         // Fallback when opened without backend server
       }
 
-      const found = db.users[u];
+      const found = db.users[u] || Object.values(db.users).find(x => x.username.toLowerCase() === u.toLowerCase());
       if (!found || found.pass !== p) {
         errEl.innerText = "Invalid username or password";
         return;
       }
-      currentUser = u;
-      localStorage.setItem(SESSION_KEY, u);
+      currentUser = found.username;
+      localStorage.setItem(SESSION_KEY, currentUser);
       errEl.innerText = "";
-      addLog("INFO", `${u} (${found.role}) logged in.`);
+      addLog("INFO", `${currentUser} (${found.role}) logged in.`);
       enterApp();
     }
 
@@ -738,9 +738,7 @@
     async function importTokens(isDemo = false) {
       const me = db.users[currentUser];
       const rawText = document.getElementById("tokens-input").value;
-      const lines = rawText.split(/
-?
-/).filter(l => l.trim().length > 0);
+      const lines = rawText.split(/\r?\n/).filter(l => l.trim().length > 0);
       if (!lines.length) {
         showTokenFeedback("error", "Incorrect token — Please paste a token first.");
         return;
