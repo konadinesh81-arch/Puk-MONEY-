@@ -32,7 +32,6 @@
     }
     .hidden { display: none !important; }
 
-    /* Login View */
     .login-wrap {
       max-width: 400px; margin: 14vh auto;
       background: linear-gradient(165deg, #17102c 0%, var(--card) 100%);
@@ -45,7 +44,6 @@
       text-shadow: 0 0 14px rgba(199, 125, 255, 0.35);
     }
 
-    /* Layout */
     .app-shell { display: flex; min-height: 100vh; }
     .sidebar {
       width: 245px;
@@ -159,7 +157,6 @@
 </head>
 <body>
 
-  <!-- LOGIN SCREEN -->
   <div id="login-view" class="login-wrap">
     <h1>⚡ Team CTK Dashboard</h1>
     <input type="text" id="login-user" placeholder="Username" autocomplete="off" />
@@ -168,7 +165,6 @@
     <p id="login-err" style="color:var(--danger); font-size:0.82rem; text-align:center;"></p>
   </div>
 
-  <!-- MAIN APP -->
   <div id="app-view" class="app-shell hidden">
     <aside class="sidebar">
       <div class="brand">⚡ TEAM CTK</div>
@@ -197,7 +193,6 @@
         </div>
       </div>
 
-      <!-- CATEGORY 1: TOKENS & ACCOUNTS -->
       <section id="sec-tokens" class="cat-sec">
         <div class="card">
           <h2>🔑 Add Bot Tokens (<span id="token-cap-label">0/0</span>)</h2>
@@ -233,13 +228,31 @@
         </div>
       </section>
 
-      <!-- CATEGORY 2: VC & YT MUSIC -->
+      <div class="card" style="margin-top:16px;">
+        <h2>🧩 Custom Variables</h2>
+        <div class="grid">
+          <input type="text" id="var-key" placeholder="Variable Name (e.g. prefix or volume_cap)" />
+          <input type="text" id="var-val" placeholder="Variable Value" />
+        </div>
+        <div class="btn-row">
+          <button class="ok" onclick="saveCustomVar()">+ Save Variable</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr><th>Variable</th><th>Value</th><th>Action</th></tr>
+            </thead>
+            <tbody id="vars-body"></tbody>
+          </table>
+        </div>
+      </div>
+
       <section id="sec-vc" class="cat-sec hidden">
         <div class="grid">
           <div class="card">
             <h2>🔊 Select Server &amp; Voice Channel</h2>
             <label>Target Account (Select All or One Account)</label>
-            <select id="vc-account-select"></select>
+            <select id="vc-account-select" onchange="onAccountSelectChange()"></select>
 
             <label>Select Server</label>
             <select id="server-select" onchange="onServerChange()"></select>
@@ -292,7 +305,6 @@
         </div>
       </section>
 
-      <!-- CATEGORY 3: STATUS & 24/7 MODE -->
       <section id="sec-status" class="cat-sec hidden">
         <div class="grid">
           <div class="card">
@@ -323,7 +335,6 @@
         </div>
       </section>
 
-      <!-- CATEGORY 4: ADMIN & RESELLER MANAGER -->
       <section id="sec-admin" class="cat-sec hidden">
         <div class="card">
           <h2>👑 Create Account &amp; Manage Bot Limits (1–100)</h2>
@@ -352,7 +363,6 @@
         </div>
       </section>
 
-      <!-- CATEGORY 5: LIVE CONSOLE -->
       <section id="sec-logs" class="cat-sec hidden">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -366,33 +376,6 @@
   </div>
 
   <script>
-    const DEFAULT_SERVERS = [
-      {
-        id: "111000111000111",
-        name: "Team CTK HQ",
-        voice_channels: [
-          { id: "111001", name: "General VC" },
-          { id: "111002", name: "BGMI Squad 1" },
-          { id: "111003", name: "BGMI Squad 2" },
-          { id: "111004", name: "Free Fire Lobby" },
-          { id: "111005", name: "Music Lounge" },
-          { id: "111006", name: "Chill & Talk" },
-          { id: "111007", name: "AFK Zone" }
-        ]
-      },
-      {
-        id: "222000222000222",
-        name: "Madhu Playz Community",
-        voice_channels: [
-          { id: "222001", name: "Live Stream VC" },
-          { id: "222002", name: "Waiting Room" },
-          { id: "222003", name: "Team Voice 1" },
-          { id: "222004", name: "Team Voice 2" },
-          { id: "222005", name: "24/7 Music" }
-        ]
-      }
-    ];
-
     const STORE_KEY = "team_ctk_db_v7";
     const SESSION_KEY = "team_ctk_user_v7";
     const TOKEN_KEY = "team_ctk_auth_token_v7";
@@ -401,7 +384,7 @@
       users: {
         HUKUM: { username: "HUKUM", pass: "HUKUM1", role: "admin", limit: 100, created_by: "system" }
       },
-      servers: DEFAULT_SERVERS,
+      servers: [],
       accounts: [],
       audio: {
         volume: 100,
@@ -410,14 +393,15 @@
         yt_url: "",
         filters: { bass_boost: false, nightcore: false, distortion: false, mono: false }
       },
-      logs: []
+      logs: [],
+      variables: {}
     };
 
     let currentUser = localStorage.getItem(SESSION_KEY) || "";
     let authToken = localStorage.getItem(TOKEN_KEY) || "";
 
     function getServers() {
-      return (Array.isArray(db.servers) && db.servers.length > 0) ? db.servers : DEFAULT_SERVERS;
+      return Array.isArray(db.servers) ? db.servers : [];
     }
 
     function saveState() {
@@ -448,8 +432,7 @@
       if (authToken) headers["Authorization"] = "Bearer " + authToken;
       const opts = { method, headers };
       if (body !== null) opts.body = JSON.stringify(body);
-      const res = await fetch(path, opts);
-      return res;
+      return await fetch(path, opts);
     }
 
     async function refreshFromBackend() {
@@ -458,17 +441,16 @@
         const res = await apiCall("/api/state", "GET");
         if (!res.ok) return;
         const data = await res.json();
-        if (Array.isArray(data.servers) && data.servers.length > 0) db.servers = data.servers;
+        if (Array.isArray(data.servers)) db.servers = data.servers;
         if (Array.isArray(data.accounts)) db.accounts = data.accounts;
         if (data.audio) db.audio = { ...db.audio, ...data.audio };
         if (Array.isArray(data.logs)) db.logs = data.logs;
+        if (data.variables && typeof data.variables === "object") db.variables = data.variables;
         if (data.users && typeof data.users === "object") {
           db.users = { ...db.users, ...data.users };
         }
         saveState();
-      } catch (e) {
-        // Standalone fallback
-      }
+      } catch (e) {}
     }
 
     function switchTab(tab) {
@@ -489,8 +471,8 @@
     }
 
     async function doLogin() {
-      const u = document.getElementById("login-user").value.trim();
-      const p = document.getElementById("login-pass").value;
+      const u = (document.getElementById("login-user").value || "").trim();
+      const p = (document.getElementById("login-pass").value || "").trim();
       const errEl = document.getElementById("login-err");
       if (!u || !p) {
         errEl.innerText = "Please enter username and password";
@@ -521,15 +503,13 @@
           enterApp();
           return;
         }
-        if (res.status === 401 && u === "HUKUM" && p === "HUKUM1") {
-          // Allow default HUKUM login if Render env vars differ
-        } else if (res.status === 401) {
+        if (res.status === 401) {
           errEl.innerText = "Invalid username or password";
           return;
         }
-      } catch (e) {
-        // Fallback when opened without backend server
-      }
+        errEl.innerText = `Server error (${res.status}). Check Render logs.`;
+        return;
+      } catch (e) {}
 
       const found = db.users[u];
       if (!found || found.pass !== p) {
@@ -568,7 +548,7 @@
     function populateServersDropdown() {
       const srvSel = document.getElementById("server-select");
       if (!srvSel) return;
-      const servers = getServers();
+      const servers = getServersForSelectedAccount();
       const curVal = srvSel.value;
       srvSel.innerHTML = `<option value="">-- Choose a Server (${servers.length}) --</option>` +
         servers.map((s, i) => `<option value="${s.id}">${i + 1}. ${s.name}</option>`).join("");
@@ -580,16 +560,37 @@
       onServerChange();
     }
 
+    function getServersForSelectedAccount() {
+      const accSel = document.getElementById("vc-account-select");
+      const accId = accSel ? accSel.value : "ALL";
+      if (accId && accId !== "ALL") {
+        const acc = (db.accounts || []).find(a => a.id === accId);
+        if (acc && Array.isArray(acc.servers) && acc.servers.length > 0) {
+          return acc.servers;
+        }
+      }
+      return getServers();
+    }
+
+    function onAccountSelectChange() {
+      populateServersDropdown();
+    }
+
     function onServerChange() {
       const srvId = document.getElementById("server-select").value;
       const vcSel = document.getElementById("vc-select");
-      const servers = getServers();
+      const servers = getServersForSelectedAccount();
       const srv = servers.find(s => s.id === srvId);
       if (!srv) {
-        vcSel.innerHTML = `<option value="">1 ▼ Select a server first</option>`;
+        vcSel.innerHTML = `<option value="">No server connected yet</option>`;
         return;
       }
-      vcSel.innerHTML = srv.voice_channels.map((vc, i) =>
+      const vcs = Array.isArray(srv.voice_channels) ? srv.voice_channels : [];
+      if (!vcs.length) {
+        vcSel.innerHTML = `<option value="">Waiting for live VC sync...</option>`;
+        return;
+      }
+      vcSel.innerHTML = vcs.map((vc, i) =>
         `<option value="${vc.id}">${i + 1}. 🔊 ${vc.name}</option>`
       ).join("");
     }
@@ -713,9 +714,7 @@
     async function importTokens(isDemo = false) {
       const me = db.users[currentUser];
       const rawText = document.getElementById("tokens-input").value;
-      const lines = rawText.split(/
-?
-/).filter(l => l.trim().length > 0);
+      const lines = rawText.split(/\r?\n/).filter(l => l.trim().length > 0);
       if (!lines.length) {
         showTokenFeedback("error", "Incorrect token — Please paste a token first.");
         return;
@@ -1092,6 +1091,38 @@
       render();
     }
 
+    async function saveCustomVar() {
+      const k = (document.getElementById("var-key").value || "").trim();
+      const v = (document.getElementById("var-val").value || "").trim();
+      if (!k) return alert("Enter variable name");
+      db.variables = db.variables || {};
+      db.variables[k] = v;
+      saveState();
+      if (authToken) {
+        try {
+          await apiCall("/api/variables", "POST", { key: k, value: v });
+          await refreshFromBackend();
+        } catch (e) {}
+      }
+      document.getElementById("var-key").value = "";
+      document.getElementById("var-val").value = "";
+      addLog("INFO", `Saved variable '${k}' = '${v}'`);
+      render();
+    }
+
+    async function deleteCustomVar(k) {
+      if (db.variables) delete db.variables[k];
+      saveState();
+      if (authToken) {
+        try {
+          await apiCall(`/api/variables/${encodeURIComponent(k)}`, "DELETE");
+          await refreshFromBackend();
+        } catch (e) {}
+      }
+      addLog("WARN", `Deleted variable '${k}'`);
+      render();
+    }
+
     function render() {
       const me = db.users[currentUser];
       if (!me) return;
@@ -1150,18 +1181,39 @@
       if (!myAccs.length) {
         tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted); text-align:center;">No accounts added yet. Paste username:token above!</td></tr>';
       } else {
-        tbody.innerHTML = myAccs.map((a, idx) => `
+        tbody.innerHTML = myAccs.map((a, idx) => {
+          const srvList = Array.isArray(a.servers) && a.servers.length ? a.servers : [];
+          const serverCellHtml = srvList.length
+            ? srvList.map(s => {
+                const isActiveSrv = a.server_id === s.id || a.server_name === s.name;
+                return `<div style="margin-bottom:4px;">${isActiveSrv ? `<span class="badge vc">⚡ ${s.name}</span>` : `<span style="color:var(--text);">${s.name}</span>`}</div>`;
+              }).join("")
+            : (a.server_name ? `<b>${a.server_name}</b>` : '—');
+
+          const vcCellHtml = srvList.length
+            ? srvList.map(s => {
+                const vcs = Array.isArray(s.voice_channels) ? s.voice_channels : [];
+                const activeVc = (a.server_id === s.id || a.server_name === s.name) ? a.vc_name : null;
+                const vcNames = vcs.map(v => v.name).join(", ") || "No VC";
+                return `<div style="margin-bottom:4px; font-size:0.78rem;">
+                  ${activeVc ? `<span class="badge vc">🔊 ${activeVc}</span> ` : ""}
+                  <span style="color:var(--muted);">[${vcNames}]</span>
+                </div>`;
+              }).join("")
+            : (a.vc_id ? `<span class="badge vc">🔊 ${a.vc_name}</span>` : '—');
+
+          return `
           <tr>
             <td><b>${idx + 1}</b></td>
-            <td><b style="color:var(--neon);">${a.username}</b></td>
+            <td><b style="color:var(--neon);">${a.username}</b>${a.servers_count ? `<div style="color:var(--muted); font-size:0.74rem;">${a.servers_count} server(s)</div>` : ""}</td>
             <td><code>${a.masked}</code></td>
             <td><span class="badge ${a.presence}">${a.presence}</span></td>
-            <td>${a.server_name || '—'}</td>
-            <td>${a.vc_id ? `<span class="badge vc">🔊 ${a.vc_name}</span>` : '—'}</td>
+            <td>${serverCellHtml}</td>
+            <td>${vcCellHtml}</td>
             <td>${a.stay_247 ? '<span class="badge online">24/7 ON</span>' : 'OFF'}</td>
             <td><button class="danger" onclick="removeSingleAccount('${a.id}')">Del</button></td>
           </tr>
-        `).join("");
+        `}).join("");
       }
 
       const curPres = (myAccs[0] && myAccs[0].presence) || db.global_presence || "online";
@@ -1170,6 +1222,14 @@
       if (stFb) stFb.innerText = `Current Status: ${curPres.toUpperCase()} (${myAccs.length} account(s))`;
       const lFb = document.getElementById("lock247-feedback");
       if (lFb) lFb.innerText = `24/7 Lock Status: ${cur247 ? "ON" : "OFF"}`;
+
+      const vBody = document.getElementById("vars-body");
+      if (vBody) {
+        const entries = Object.entries(db.variables || {});
+        vBody.innerHTML = entries.length
+          ? entries.map(([k, v]) => `<tr><td><b>${k}</b></td><td><code>${v}</code></td><td><button class="danger" onclick="deleteCustomVar('${k}')">Del</button></td></tr>`).join("")
+          : '<tr><td colspan="3" style="color:var(--muted);">No variables added yet.</td></tr>';
+      }
 
       document.getElementById("console-box").innerHTML = db.logs
         .map(l => `<div class="log-${l.level}">[${l.ts || l.timestamp}] [${l.level}] ${l.msg || l.message}</div>`).join("");
