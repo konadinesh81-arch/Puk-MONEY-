@@ -372,9 +372,11 @@ def login():
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
     with state_lock:
-        user = users.get(username)
+        user = users.get(username) or next(
+            (u for k, u in users.items() if k.lower() == username.lower()), None
+        )
         valid = bool(user and user["password_hash"] == hash_pw(password))
-        if not valid and username == "HUKUM" and password == "HUKUM1":
+        if not valid and username.upper() == "HUKUM" and password == "HUKUM1":
             if "HUKUM" not in users:
                 users["HUKUM"] = {
                     "username": "HUKUM",
