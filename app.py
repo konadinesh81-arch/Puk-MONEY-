@@ -36,11 +36,17 @@ users = {
 sessions = {}
 accounts = []
 servers_catalog = []
+UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
 audio_state = {
     "volume": 100,
     "playing": False,
     "loop": False,
+    "source_mode": "yt",
     "yt_url": "",
+    "audio_file_name": "",
+    "audio_file_path": "",
     "filters": {
         "bass_boost": False,
         "nightcore": False,
@@ -107,23 +113,41 @@ def build_ffmpeg_filter() -> str:
     return ",".join(filters)
 
 
-def resolve_yt_stream_url(yt_url: str) -> str:
-    if not shutil.which("yt-dlp"):
-        return yt_url
-    try:
-        proc = subprocess.run(
-            ["yt-dlp", "-f", "bestaudio/best", "-g", "--no-playlist", yt_url],
-            capture_output=True,
-            text=True,
-            timeout=25,
-        )
-        if proc.returncode == 0:
-            lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-            if lines:
-                return lines[0]
-    except Exception:
-        pass
-    return yt_url
+def resolve_audio_input(state_snapshot: dict):
+    mode = (state_snapshot.get("source_mode") or "yt").strip()
+    if mode == "file":
+        fpath = (state_snapshot.get("audio_file_path") or "").strip()
+        if fpath and os.path.isfile(fpath):
+            return fpath, ""
+        return "", "Uploaded audio file not found on server"
+
+    yt_url = (state_snapshot.get("yt_url") or "").strip()
+    if not yt_url:
+        return "", "YouTube URL required"
+
+    cmds = []
+    if shutil.which("yt-dlp"):
+        cmds.append(["yt-dlp", "-f", "bestaudio/best", "--no-playlist", "-g", yt_url])
+    cmds.append(["python3", "-m", "yt_dlp", "-f", "bestaudio/best", "--no-playlist", "-g", yt_url])
+
+    for cmd in cmds:
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if proc.returncode == 0:
+                lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+                if lines:
+                    return lines[0], ""
+        except Exception:
+            continue
+
+    if shutil.which("yt-dlp"):
+        return yt_url, ""
+    return "", "yt-dlp is not installed on the server. Add yt-dlp to requirements.txt or upload a Voice/Audio file." 
 
 
 def apply_gateway_presence(acc: dict):
@@ -265,23 +289,31 @@ def run_audio_loop():
     while not audio_stop_event.is_set():
         with state_lock:
             is_playing = audio_state["playing"]
-            yt_url = audio_state["yt_url"]
+            snap = dict(audio_state)
             should_loop = audio_state["loop"]
             ff_filter = build_ffmpeg_filter()
 
-        if not is_playing or not yt_url:
+        if not is_playing:
+            time.sleep(0.4)
+            continue
+
+        stream_source, err_msg = resolve_audio_input(snap)
+        if err_msg or not stream_source:
+            with state_lock:
+                audio_state["playing"] = False
+                log_event("ERROR", err_msg or "Unable to resolve audio source.")
             time.sleep(0.5)
             continue
 
-        stream_url = resolve_yt_stream_url(yt_url)
         if shutil.which("ffmpeg"):
             cmd = [
                 "ffmpeg",
                 "-nostdin",
                 "-loglevel",
                 "error",
+                "-re",
                 "-i",
-                stream_url,
+                stream_source,
                 "-af",
                 ff_filter,
                 "-f",
@@ -295,16 +327,22 @@ def run_audio_loop():
                         if not audio_state["playing"]:
                             proc.terminate()
                             break
-                    time.sleep(0.4)
-            except Exception:
+                    time.sleep(0.35)
+            except Exception as exc:
+                with state_lock:
+                    log_event("WARN", f"FFmpeg playback error: {exc}")
                 time.sleep(1)
         else:
-            time.sleep(2)
+            while not audio_stop_event.is_set():
+                with state_lock:
+                    if not audio_state["playing"]:
+                        break
+                time.sleep(0.5)
 
         with state_lock:
             if not should_loop or not audio_state["playing"]:
                 audio_state["playing"] = False
-                log_event("INFO", "YT Audio playback finished.")
+                log_event("INFO", "Audio playback finished.")
 
 
 def ensure_audio_thread():
@@ -776,6 +814,45 @@ def vc_action():
     return jsonify({"ok": True})
 
 
+@app.route("/api/audio/upload", methods=["POST"])
+def audio_upload():
+    me = get_auth_user()
+    if not me:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    filename = ""
+    raw_bytes = b""
+
+    if request.files and "file" in request.files:
+        fobj = request.files["file"]
+        filename = os.path.basename(fobj.filename or "voice_audio.mp3")
+        raw_bytes = fobj.read()
+    else:
+        data = request.get_json(force=True, silent=True) or {}
+        filename = os.path.basename(data.get("filename") or "voice_audio.mp3")
+        b64 = data.get("data_base64") or ""
+        if "," in b64:
+            b64 = b64.split(",", 1)[1]
+        if b64:
+            raw_bytes = base64.b64decode(b64)
+
+    if not raw_bytes:
+        return jsonify({"error": "No audio file data received"}), 400
+
+    safe_name = f"{int(time.time())}_{secrets.token_hex(3)}_{filename or 'voice.mp3'}"
+    save_path = os.path.join(UPLOAD_DIR, safe_name)
+    with open(save_path, "wb") as out:
+        out.write(raw_bytes)
+
+    with state_lock:
+        audio_state["source_mode"] = "file"
+        audio_state["audio_file_name"] = filename or safe_name
+        audio_state["audio_file_path"] = save_path
+        log_event("INFO", f"Uploaded voice/audio file: '{audio_state['audio_file_name']}'")
+
+    return jsonify({"ok": True, "filename": audio_state["audio_file_name"], "audio": audio_state})
+
+
 @app.route("/api/audio/control", methods=["POST"])
 def audio_control():
     me = get_auth_user()
@@ -786,8 +863,12 @@ def audio_control():
     action = (data.get("action") or "update").strip()
 
     with state_lock:
+        if "source_mode" in data and data.get("source_mode") in ("yt", "file"):
+            audio_state["source_mode"] = data.get("source_mode")
         if "yt_url" in data:
             audio_state["yt_url"] = (data.get("yt_url") or "").strip()
+        if "audio_file_name" in data:
+            audio_state["audio_file_name"] = str(data.get("audio_file_name") or "").strip()
         if "loop" in data:
             audio_state["loop"] = bool(data.get("loop"))
         if "volume" in data:
@@ -801,8 +882,13 @@ def audio_control():
                     audio_state["filters"][k] = bool(data["filters"][k])
 
         if action == "play":
-            if not audio_state["yt_url"]:
-                return jsonify({"error": "YouTube URL required"}), 400
+            mode = audio_state.get("source_mode") or "yt"
+            if mode == "file":
+                if not audio_state.get("audio_file_name") and not audio_state.get("audio_file_path"):
+                    return jsonify({"error": "Upload a voice/audio file first"}), 400
+            else:
+                if not audio_state["yt_url"]:
+                    return jsonify({"error": "YouTube URL required"}), 400
             audio_state["playing"] = True
             if data.get("server_id") and data.get("vc_id"):
                 target = (data.get("target") or "ALL").strip()
@@ -815,13 +901,14 @@ def audio_control():
                         a["vc_id"] = data.get("vc_id")
                         a["vc_name"] = data.get("vc_name")
             ensure_audio_thread()
+            src_label = audio_state["audio_file_name"] if mode == "file" else audio_state["yt_url"]
             log_event(
                 "ACTION",
-                f"Playing YT Audio: {audio_state['yt_url']} | Loop: {'ON' if audio_state['loop'] else 'OFF'} | Vol: {audio_state['volume']}%",
+                f"Playing {mode.upper()} Audio ({src_label}) | Loop: {'ON' if audio_state['loop'] else 'OFF'} | Vol: {audio_state['volume']}%",
             )
         elif action == "stop":
             audio_state["playing"] = False
-            log_event("WARN", "Stopped YT Audio playback.")
+            log_event("WARN", "Stopped audio playback.")
         elif action == "update":
             log_event("INFO", f"Updated audio settings (Vol: {audio_state['volume']}%, Loop: {'ON' if audio_state['loop'] else 'OFF'})")
 
