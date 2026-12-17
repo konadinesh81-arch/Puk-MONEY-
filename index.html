@@ -32,6 +32,7 @@
     }
     .hidden { display: none !important; }
 
+    /* Login View */
     .login-wrap {
       max-width: 400px; margin: 14vh auto;
       background: linear-gradient(165deg, #17102c 0%, var(--card) 100%);
@@ -44,6 +45,7 @@
       text-shadow: 0 0 14px rgba(199, 125, 255, 0.35);
     }
 
+    /* Layout */
     .app-shell { display: flex; min-height: 100vh; }
     .sidebar {
       width: 245px;
@@ -157,6 +159,7 @@
 </head>
 <body>
 
+  <!-- LOGIN SCREEN -->
   <div id="login-view" class="login-wrap">
     <h1>⚡ Team CTK Dashboard</h1>
     <input type="text" id="login-user" placeholder="Username" autocomplete="off" />
@@ -165,6 +168,7 @@
     <p id="login-err" style="color:var(--danger); font-size:0.82rem; text-align:center;"></p>
   </div>
 
+  <!-- MAIN APP -->
   <div id="app-view" class="app-shell hidden">
     <aside class="sidebar">
       <div class="brand">⚡ TEAM CTK</div>
@@ -193,6 +197,7 @@
         </div>
       </div>
 
+      <!-- CATEGORY 1: TOKENS & ACCOUNTS -->
       <section id="sec-tokens" class="cat-sec">
         <div class="card">
           <h2>🔑 Add Bot Tokens (<span id="token-cap-label">0/0</span>)</h2>
@@ -228,25 +233,26 @@
         </div>
       </section>
 
-      <div class="card" style="margin-top:16px;">
-        <h2>🧩 Custom Variables</h2>
-        <div class="grid">
-          <input type="text" id="var-key" placeholder="Variable Name (e.g. prefix or volume_cap)" />
-          <input type="text" id="var-val" placeholder="Variable Value" />
+        <div class="card" style="margin-top:16px;">
+          <h2>🧩 Custom Variables</h2>
+          <div class="grid">
+            <input type="text" id="var-key" placeholder="Variable Name (e.g. prefix or volume_cap)" />
+            <input type="text" id="var-val" placeholder="Variable Value" />
+          </div>
+          <div class="btn-row">
+            <button class="ok" onclick="saveCustomVar()">+ Save Variable</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Variable</th><th>Value</th><th>Action</th></tr>
+              </thead>
+              <tbody id="vars-body"></tbody>
+            </table>
+          </div>
         </div>
-        <div class="btn-row">
-          <button class="ok" onclick="saveCustomVar()">+ Save Variable</button>
-        </div>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead>
-              <tr><th>Variable</th><th>Value</th><th>Action</th></tr>
-            </thead>
-            <tbody id="vars-body"></tbody>
-          </table>
-        </div>
-      </div>
 
+      <!-- CATEGORY 2: VC & YT MUSIC -->
       <section id="sec-vc" class="cat-sec hidden">
         <div class="grid">
           <div class="card">
@@ -305,10 +311,11 @@
         </div>
       </section>
 
+      <!-- CATEGORY 3: STATUS & 24/7 MODE -->
       <section id="sec-status" class="cat-sec hidden">
         <div class="grid">
           <div class="card">
-            <h2>🟢 Account Status Mode</h2>
+            <h2>🟢 Account Status &amp; Set Your Status</h2>
             <label>Choose Account (or All Accounts)</label>
             <select id="status-account-select"></select>
 
@@ -318,6 +325,16 @@
               <button class="danger" onclick="setPresence('dnd')">⛔ Do Not Disturb</button>
               <button onclick="setPresence('invisible')">⚫ Invisible</button>
               <button onclick="setPresence('idle')">🌙 Idle</button>
+            </div>
+
+            <label style="margin-top:6px;">Set Your Status (Emoji + Text)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="custom-emoji-input" placeholder="💀" style="max-width:74px; text-align:center;" value="💀" />
+              <input type="text" id="custom-status-input" placeholder="HUKUM HERE" />
+            </div>
+            <div class="btn-row">
+              <button class="ok" onclick="saveCustomStatus()">💾 Save Status</button>
+              <button class="danger" onclick="clearCustomStatus()">🗑 Delete Status</button>
             </div>
             <div id="status-feedback" style="font-size:0.82rem; color:var(--ok);"></div>
           </div>
@@ -335,6 +352,7 @@
         </div>
       </section>
 
+      <!-- CATEGORY 4: ADMIN & RESELLER MANAGER -->
       <section id="sec-admin" class="cat-sec hidden">
         <div class="card">
           <h2>👑 Create Account &amp; Manage Bot Limits (1–100)</h2>
@@ -363,6 +381,7 @@
         </div>
       </section>
 
+      <!-- CATEGORY 5: LIVE CONSOLE -->
       <section id="sec-logs" class="cat-sec hidden">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -432,7 +451,8 @@
       if (authToken) headers["Authorization"] = "Bearer " + authToken;
       const opts = { method, headers };
       if (body !== null) opts.body = JSON.stringify(body);
-      return await fetch(path, opts);
+      const res = await fetch(path, opts);
+      return res;
     }
 
     async function refreshFromBackend() {
@@ -441,7 +461,7 @@
         const res = await apiCall("/api/state", "GET");
         if (!res.ok) return;
         const data = await res.json();
-        if (Array.isArray(data.servers)) db.servers = data.servers;
+        if (Array.isArray(data.servers) && data.servers.length > 0) db.servers = data.servers;
         if (Array.isArray(data.accounts)) db.accounts = data.accounts;
         if (data.audio) db.audio = { ...db.audio, ...data.audio };
         if (Array.isArray(data.logs)) db.logs = data.logs;
@@ -450,7 +470,9 @@
           db.users = { ...db.users, ...data.users };
         }
         saveState();
-      } catch (e) {}
+      } catch (e) {
+        // Standalone fallback
+      }
     }
 
     function switchTab(tab) {
@@ -509,7 +531,9 @@
         }
         errEl.innerText = `Server error (${res.status}). Check Render logs.`;
         return;
-      } catch (e) {}
+      } catch (e) {
+        // Fallback when opened without backend server
+      }
 
       const found = db.users[u];
       if (!found || found.pass !== p) {
@@ -714,7 +738,9 @@
     async function importTokens(isDemo = false) {
       const me = db.users[currentUser];
       const rawText = document.getElementById("tokens-input").value;
-      const lines = rawText.split(/\r?\n/).filter(l => l.trim().length > 0);
+      const lines = rawText.split(/
+?
+/).filter(l => l.trim().length > 0);
       if (!lines.length) {
         showTokenFeedback("error", "Incorrect token — Please paste a token first.");
         return;
@@ -1021,6 +1047,65 @@
       render();
     }
 
+    async function saveCustomStatus() {
+      const emoji = (document.getElementById("custom-emoji-input").value || "").trim();
+      const text = (document.getElementById("custom-status-input").value || "").trim();
+      const targetVal = document.getElementById("status-account-select").value;
+      if (!emoji && !text) return alert("Enter status text or emoji first.");
+
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/status/update", "POST", {
+            target: targetVal,
+            custom_emoji: emoji,
+            custom_status: text
+          });
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
+
+      const list = getTargetAccounts("status-account-select");
+      list.forEach(a => {
+        a.custom_emoji = emoji;
+        a.custom_status = text;
+      });
+      addLog("ACTION", `Set custom status '${emoji} ${text}'.`);
+      saveState();
+      render();
+    }
+
+    async function clearCustomStatus() {
+      const targetVal = document.getElementById("status-account-select").value;
+      document.getElementById("custom-status-input").value = "";
+
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/status/update", "POST", {
+            target: targetVal,
+            clear_status: true
+          });
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
+
+      const list = getTargetAccounts("status-account-select");
+      list.forEach(a => {
+        a.custom_emoji = "";
+        a.custom_status = "";
+      });
+      addLog("WARN", "Cleared custom status.");
+      saveState();
+      render();
+    }
+
     async function setPresence(mode) {
       db.global_presence = mode;
       const targetVal = document.getElementById("status-account-select").value;
@@ -1090,6 +1175,7 @@
       saveState();
       render();
     }
+
 
     async function saveCustomVar() {
       const k = (document.getElementById("var-key").value || "").trim();
@@ -1181,39 +1267,21 @@
       if (!myAccs.length) {
         tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted); text-align:center;">No accounts added yet. Paste username:token above!</td></tr>';
       } else {
-        tbody.innerHTML = myAccs.map((a, idx) => {
-          const srvList = Array.isArray(a.servers) && a.servers.length ? a.servers : [];
-          const serverCellHtml = srvList.length
-            ? srvList.map(s => {
-                const isActiveSrv = a.server_id === s.id || a.server_name === s.name;
-                return `<div style="margin-bottom:4px;">${isActiveSrv ? `<span class="badge vc">⚡ ${s.name}</span>` : `<span style="color:var(--text);">${s.name}</span>`}</div>`;
-              }).join("")
-            : (a.server_name ? `<b>${a.server_name}</b>` : '—');
-
-          const vcCellHtml = srvList.length
-            ? srvList.map(s => {
-                const vcs = Array.isArray(s.voice_channels) ? s.voice_channels : [];
-                const activeVc = (a.server_id === s.id || a.server_name === s.name) ? a.vc_name : null;
-                const vcNames = vcs.map(v => v.name).join(", ") || "No VC";
-                return `<div style="margin-bottom:4px; font-size:0.78rem;">
-                  ${activeVc ? `<span class="badge vc">🔊 ${activeVc}</span> ` : ""}
-                  <span style="color:var(--muted);">[${vcNames}]</span>
-                </div>`;
-              }).join("")
-            : (a.vc_id ? `<span class="badge vc">🔊 ${a.vc_name}</span>` : '—');
-
-          return `
+        tbody.innerHTML = myAccs.map((a, idx) => `
           <tr>
             <td><b>${idx + 1}</b></td>
-            <td><b style="color:var(--neon);">${a.username}</b>${a.servers_count ? `<div style="color:var(--muted); font-size:0.74rem;">${a.servers_count} server(s)</div>` : ""}</td>
+            <td><b style="color:var(--neon);">${a.username}</b></td>
             <td><code>${a.masked}</code></td>
-            <td><span class="badge ${a.presence}">${a.presence}</span></td>
-            <td>${serverCellHtml}</td>
-            <td>${vcCellHtml}</td>
+            <td>
+              <span class="badge ${a.presence}">${a.presence}</span>
+              ${(a.custom_emoji || a.custom_status) ? `<div style="font-size:0.75rem; color:var(--neon); margin-top:4px;">${a.custom_emoji || ""} ${a.custom_status || ""}</div>` : ""}
+            </td>
+            <td>${a.server_name ? `<b>${a.server_name}</b>` : '—'}</td>
+            <td>${a.vc_id ? `<span class="badge vc">🔊 ${a.vc_name}</span>` : '—'}</td>
             <td>${a.stay_247 ? '<span class="badge online">24/7 ON</span>' : 'OFF'}</td>
             <td><button class="danger" onclick="removeSingleAccount('${a.id}')">Del</button></td>
           </tr>
-        `}).join("");
+        `).join("");
       }
 
       const curPres = (myAccs[0] && myAccs[0].presence) || db.global_presence || "online";
@@ -1222,6 +1290,7 @@
       if (stFb) stFb.innerText = `Current Status: ${curPres.toUpperCase()} (${myAccs.length} account(s))`;
       const lFb = document.getElementById("lock247-feedback");
       if (lFb) lFb.innerText = `24/7 Lock Status: ${cur247 ? "ON" : "OFF"}`;
+
 
       const vBody = document.getElementById("vars-body");
       if (vBody) {
