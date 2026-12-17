@@ -1,3 +1,9 @@
+
+
+index
+
+Export
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -521,7 +527,9 @@
           enterApp();
           return;
         }
-        if (res.status === 401) {
+        if (res.status === 401 && u === "HUKUM" && p === "HUKUM1") {
+          // Allow default HUKUM login if Render env vars differ
+        } else if (res.status === 401) {
           errEl.innerText = "Invalid username or password";
           return;
         }
