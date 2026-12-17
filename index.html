@@ -1,3 +1,9 @@
+
+
+index-v6
+
+Export
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -276,6 +282,7 @@
               <button onclick="setPresence('invisible')">⚫ Invisible</button>
               <button onclick="setPresence('idle')">🌙 Idle</button>
             </div>
+            <div id="status-feedback" style="font-size:0.82rem; color:var(--ok);"></div>
           </div>
 
           <div class="card">
@@ -285,6 +292,7 @@
               <button class="ok" onclick="set247(true)">Enable 24/7 ON</button>
               <button class="danger" onclick="set247(false)">Disable 24/7 OFF</button>
             </div>
+            <div id="lock247-feedback" style="font-size:0.82rem; color:var(--neon);"></div>
             <p style="font-size:0.8rem; color:var(--muted);">Tip: First select a Server &amp; VC in the <b>VC &amp; YT Music</b> tab, join it, then turn <b>24/7 ON</b>.</p>
           </div>
         </div>
@@ -418,6 +426,7 @@
       document.querySelectorAll(".nav-btn").forEach(el => el.classList.remove("active"));
       document.getElementById("sec-" + tab).classList.remove("hidden");
       document.getElementById("tab-" + tab).classList.add("active");
+      if (tab === "vc") populateServersDropdown();
       render();
     }
 
@@ -486,10 +495,7 @@
       document.getElementById("login-view").classList.add("hidden");
       document.getElementById("app-view").classList.remove("hidden");
 
-      const srvSel = document.getElementById("server-select");
-      srvSel.innerHTML = `<option value="">-- Choose a Server (${SERVERS.length}) --</option>` +
-        SERVERS.map((s, i) => `<option value="${s.id}">${i + 1}. ${s.name}</option>`).join("");
-      onServerChange();
+      populateServersDropdown();
 
       document.getElementById("vol-slider").value = db.audio.volume;
       document.getElementById("yt-url").value = db.audio.yt_url || "";
@@ -772,18 +778,28 @@
     }
 
     function setPresence(mode) {
+      db.global_presence = mode;
       const list = getTargetAccounts("status-account-select");
-      if (!list.length) return alert("Add an account first.");
-      list.forEach(a => a.presence = mode);
-      addLog("ACTION", `Set presence '${mode.toUpperCase()}' for ${list.length} account(s).`);
+      if (list.length) {
+        list.forEach(a => a.presence = mode);
+        addLog("ACTION", `Set presence '${mode.toUpperCase()}' for ${list.length} account(s).`);
+      } else {
+        addLog("ACTION", `Set default presence '${mode.toUpperCase()}' (no accounts added yet).`);
+      }
+      saveState();
       render();
     }
 
     function set247(enabled) {
+      db.global_247 = enabled;
       const list = getTargetAccounts("status-account-select");
-      if (!list.length) return alert("Add an account first.");
-      list.forEach(a => a.stay_247 = enabled);
-      addLog("ACTION", `24/7 VC Lock turned ${enabled ? "ON" : "OFF"} for ${list.length} account(s).`);
+      if (list.length) {
+        list.forEach(a => a.stay_247 = enabled);
+        addLog("ACTION", `24/7 VC Lock turned ${enabled ? "ON" : "OFF"} for ${list.length} account(s).`);
+      } else {
+        addLog("ACTION", `Default 24/7 VC Lock set to ${enabled ? "ON" : "OFF"} (no accounts added yet).`);
+      }
+      saveState();
       render();
     }
 
@@ -865,11 +881,33 @@
         `).join("");
       }
 
+      const curPres = (myAccs[0] && myAccs[0].presence) || db.global_presence || "online";
+      const cur247 = myAccs.some(a => a.stay_247) || Boolean(db.global_247);
+      const stFb = document.getElementById("status-feedback");
+      if (stFb) stFb.innerText = `Current Status: ${curPres.toUpperCase()} (${myAccs.length} account(s))`;
+      const lFb = document.getElementById("lock247-feedback");
+      if (lFb) lFb.innerText = `24/7 Lock Status: ${cur247 ? "ON" : "OFF"}`;
+
       document.getElementById("console-box").innerHTML = db.logs
         .map(l => `<div class="log-${l.level}">[${l.ts}] [${l.level}] ${l.msg}</div>`).join("");
     }
 
+    function populateServersDropdown() {
+      const srvSel = document.getElementById("server-select");
+      if (!srvSel) return;
+      const curVal = srvSel.value;
+      srvSel.innerHTML = `<option value="">-- Choose a Server (${SERVERS.length}) --</option>` +
+        SERVERS.map((s, i) => `<option value="${s.id}">${i + 1}. ${s.name}</option>`).join("");
+      if (curVal && SERVERS.some(s => s.id === curVal)) {
+        srvSel.value = curVal;
+      } else if (SERVERS.length > 0) {
+        srvSel.value = SERVERS[0].id;
+      }
+      onServerChange();
+    }
+
     if (currentUser && db.users[currentUser]) enterApp();
+    else populateServersDropdown();
   </script>
 </body>
 </html>
