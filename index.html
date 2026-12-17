@@ -690,7 +690,7 @@
 
       if (me.role === "reseller") {
         const other = Object.values(db.users).filter(x => x.created_by === me.username && x.username !== username).reduce((s, x) => s + x.limit, 0);
-        newLim = Math.min(newLim, Math.max(1, me.limit - other));
+        newLim = Math.min(newLim, max(1, me.limit - other));
       }
       target.limit = newLim;
       addLog("ACTION", `Updated '${username}' limit to ${newLim}`);
@@ -1408,3 +1408,4 @@
   </script>
 </body>
 </html>
+```[cite: 11]
