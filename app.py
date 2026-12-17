@@ -5,7 +5,6 @@ import time
 import urllib.request
 import urllib.error
 import json
-from functools import wraps
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
@@ -14,13 +13,6 @@ CORS(app)
 
 def hash_pw(pw: str) -> str:
     return hashlib.sha256(pw.encode("utf-8")).hexdigest()
-
-def clamp_bots(val) -> int:
-    try:
-        n = int(val)
-    except (TypeError, ValueError):
-        return 1
-    return max(1, min(100, n))
 
 ADMIN_USER = os.environ.get("ADMIN_USER", "HUKUM")
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "HUKUM1")
@@ -80,8 +72,8 @@ def verify_discord_token():
 @app.route("/api/auth/login", methods=["POST"])
 def login():
     data = request.get_json(force=True)
-    username = data.get("username", "").strip()
-    password = data.get("password", "")
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
     user = users.get(username)
     if not user or user["password_hash"] != hash_pw(password):
         return jsonify({"error": "Invalid username or password"}), 401
