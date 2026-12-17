@@ -1,3 +1,9 @@
+
+
+app
+
+Export
+
 import asyncio
 import hashlib
 import json
@@ -125,29 +131,45 @@ def resolve_audio_input(state_snapshot: dict):
     if not yt_url:
         return "", "YouTube URL required"
 
-    cmds = []
+    fmt_selectors = ["bestaudio[ext=m4a]/bestaudio/best", "worstaudio/best", "best"]
+    base_cmds = []
     if shutil.which("yt-dlp"):
-        cmds.append(["yt-dlp", "-f", "bestaudio/best", "--no-playlist", "-g", yt_url])
-    cmds.append(["python3", "-m", "yt_dlp", "-f", "bestaudio/best", "--no-playlist", "-g", yt_url])
+        base_cmds.append(["yt-dlp"])
+    base_cmds.append(["python3", "-m", "yt_dlp"])
 
-    for cmd in cmds:
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            if proc.returncode == 0:
-                lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-                if lines:
-                    return lines[0], ""
-        except Exception:
-            continue
+    last_err = ""
+    for prefix in base_cmds:
+        for fmt in fmt_selectors:
+            cmd = prefix + [
+                "--no-playlist",
+                "--no-warnings",
+                "--user-agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "-f",
+                fmt,
+                "-g",
+                yt_url,
+            ]
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=35,
+                )
+                if proc.returncode == 0:
+                    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+                    if lines:
+                        return lines[0], ""
+                if proc.stderr:
+                    last_err = proc.stderr.strip().splitlines()[-1]
+            except Exception as exc:
+                last_err = str(exc)
+                continue
 
-    if shutil.which("yt-dlp"):
+    if shutil.which("ffmpeg"):
         return yt_url, ""
-    return "", "yt-dlp is not installed on the server. Add yt-dlp to requirements.txt or upload a Voice/Audio file." 
+    return "", f"YT stream resolution failed ({last_err or 'yt-dlp unavailable'}). Upload a Voice/Audio file instead." 
 
 
 def apply_gateway_presence(acc: dict):
@@ -890,16 +912,55 @@ def audio_control():
                 if not audio_state["yt_url"]:
                     return jsonify({"error": "YouTube URL required"}), 400
             audio_state["playing"] = True
-            if data.get("server_id") and data.get("vc_id"):
-                target = (data.get("target") or "ALL").strip()
-                for a in accounts:
-                    if (me["role"] == "admin" or a.get("owner") == me["username"]) and (
-                        target == "ALL" or a["id"] == target
-                    ):
-                        a["server_id"] = data.get("server_id")
-                        a["server_name"] = data.get("server_name")
-                        a["vc_id"] = data.get("vc_id")
-                        a["vc_name"] = data.get("vc_name")
+            target = (data.get("target") or "ALL").strip()
+            srv_id = str(data.get("server_id") or "").strip()
+            srv_name = str(data.get("server_name") or "").strip()
+            vc_id = str(data.get("vc_id") or "").strip()
+            vc_name = str(data.get("vc_name") or "").strip()
+
+            for a in accounts:
+                if (me["role"] == "admin" or a.get("owner") == me["username"]) and (
+                    target == "ALL" or a["id"] == target
+                ):
+                    if srv_id and vc_id:
+                        a["server_id"] = srv_id
+                        a["server_name"] = srv_name
+                        a["vc_id"] = vc_id
+                        a["vc_name"] = vc_name
+                    elif not a.get("vc_id") and servers_catalog:
+                        first_srv = servers_catalog[0]
+                        first_vcs = first_srv.get("voice_channels") or []
+                        a["server_id"] = first_srv.get("id")
+                        a["server_name"] = first_srv.get("name")
+                        if first_vcs:
+                            a["vc_id"] = first_vcs[0].get("id")
+                            a["vc_name"] = first_vcs[0].get("name")
+                        else:
+                            a["vc_id"] = "default_vc"
+                            a["vc_name"] = "General VC"
+
+                    worker = selfbot_clients.get(a["id"])
+                    if worker and worker.get("client") and worker.get("loop") and a.get("server_id") and a.get("vc_id"):
+                        client = worker["client"]
+                        loop = worker["loop"]
+                        gid_val = str(a["server_id"])
+                        cid_val = str(a["vc_id"])
+                        m_val = bool(a.get("muted", False))
+                        d_val = bool(a.get("deafened", False))
+
+                        async def _join_vc_for_audio(guild_id=gid_val, channel_id=cid_val, m=m_val, d=d_val):
+                            try:
+                                guild = client.get_guild(int(guild_id))
+                                channel = guild.get_channel(int(channel_id)) if guild else client.get_channel(int(channel_id))
+                                if channel is not None:
+                                    await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
+                            except Exception:
+                                pass
+
+                        try:
+                            asyncio.run_coroutine_threadsafe(_join_vc_for_audio(), loop)
+                        except Exception:
+                            pass
             ensure_audio_thread()
             src_label = audio_state["audio_file_name"] if mode == "file" else audio_state["yt_url"]
             log_event(
