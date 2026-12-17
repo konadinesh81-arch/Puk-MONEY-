@@ -947,12 +947,20 @@ def audio_control():
                                 guild = client.get_guild(int(guild_id))
                                 channel = guild.get_channel(int(channel_id)) if guild else client.get_channel(int(channel_id))
                                 if channel is not None:
-                                    await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
+                                    if guild and getattr(guild, "me", None) and getattr(guild.me, "voice", None):
+                                        await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
+                                    else:
+                                        await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
                             except Exception:
-                                pass
+                                try:
+                                    if guild:
+                                        await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
+                                except Exception:
+                                    pass
 
                         try:
-                            asyncio.run_coroutine_threadsafe(_join_vc_for_audio(), loop)
+                            fut = asyncio.run_coroutine_threadsafe(_join_vc_for_audio(), loop)
+                            fut.result(timeout=6)
                         except Exception:
                             pass
             ensure_audio_thread()
