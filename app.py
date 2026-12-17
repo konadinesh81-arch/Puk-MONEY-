@@ -126,6 +126,50 @@ def resolve_yt_stream_url(yt_url: str) -> str:
     return yt_url
 
 
+def apply_gateway_presence(acc: dict):
+    worker = selfbot_clients.get(acc["id"])
+    if not worker or not worker.get("client") or not worker.get("loop"):
+        return
+    client = worker["client"]
+    loop = worker["loop"]
+    presence_mode = acc.get("presence") or "online"
+    emoji_txt = (acc.get("custom_emoji") or "").strip()
+    status_txt = (acc.get("custom_status") or "").strip()
+
+    async def _push_status():
+        try:
+            import discord
+            status_map = {
+                "online": discord.Status.online,
+                "dnd": discord.Status.dnd,
+                "invisible": discord.Status.invisible,
+                "idle": discord.Status.idle,
+            }
+            st = status_map.get(presence_mode, discord.Status.online)
+            activities = []
+            if status_txt or emoji_txt:
+                try:
+                    if hasattr(discord, "CustomActivity"):
+                        if emoji_txt:
+                            activities.append(discord.CustomActivity(name=status_txt or emoji_txt, emoji=emoji_txt))
+                        else:
+                            activities.append(discord.CustomActivity(name=status_txt))
+                    else:
+                        label = f"{emoji_txt} {status_txt}".strip()
+                        activities.append(discord.Game(name=label))
+                except Exception:
+                    pass
+            await client.change_presence(status=st, activities=activities)
+        except Exception:
+            pass
+
+    try:
+        fut = asyncio.run_coroutine_threadsafe(_push_status(), loop)
+        fut.result(timeout=5)
+    except Exception:
+        pass
+
+
 def start_selfbot_worker(acc: dict):
     token = acc.get("raw", "")
     if not token or acc["id"] in selfbot_clients:
@@ -183,6 +227,7 @@ def start_selfbot_worker(acc: dict):
         @client.event
         async def on_ready():
             sync_live_account_state()
+            apply_gateway_presence(acc)
             with state_lock:
                 log_event("INFO", f"Self-bot '{acc['username']}' connected ({acc.get('servers_count', 0)} servers).")
 
@@ -567,6 +612,8 @@ def add_accounts():
                 "servers": rest_guilds,
                 "servers_count": len(rest_guilds),
                 "server_list": [g["name"] for g in rest_guilds],
+                "custom_emoji": "💀",
+                "custom_status": "",
                 "muted": False,
                 "deafened": False,
                 "stay_247": False,
@@ -632,18 +679,53 @@ def vc_action():
             return jsonify({"error": "No matching account found"}), 400
 
         if action == "join":
-            srv_id = data.get("server_id")
-            srv_name = data.get("server_name")
-            vc_id = data.get("vc_id")
-            vc_name = data.get("vc_name")
+            srv_id = str(data.get("server_id") or "")
+            srv_name = str(data.get("server_name") or "")
+            vc_id = str(data.get("vc_id") or "")
+            vc_name = str(data.get("vc_name") or "")
             if not srv_id or not vc_id:
                 return jsonify({"error": "Server and Voice Channel required"}), 400
+
+            joined_real = 0
             for a in matched:
                 a["server_id"] = srv_id
                 a["server_name"] = srv_name
                 a["vc_id"] = vc_id
                 a["vc_name"] = vc_name
-            log_event("ACTION", f"{len(matched)} account(s) joined {srv_name} -> {vc_name}")
+
+                worker = selfbot_clients.get(a["id"])
+                if worker and worker.get("client") and worker.get("loop"):
+                    client = worker["client"]
+                    loop = worker["loop"]
+                    mute_flag = bool(a.get("muted", False))
+                    deaf_flag = bool(a.get("deafened", False))
+
+                    async def _do_vc_connect(guild_id=srv_id, channel_id=vc_id, m=mute_flag, d=deaf_flag):
+                        guild = client.get_guild(int(guild_id))
+                        channel = guild.get_channel(int(channel_id)) if guild else client.get_channel(int(channel_id))
+                        if channel is not None:
+                            try:
+                                if guild and getattr(guild, "me", None) and getattr(guild.me, "voice", None):
+                                    await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
+                                else:
+                                    await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
+                            except TypeError:
+                                await channel.connect(self_mute=m, self_deaf=d)
+                            except Exception:
+                                try:
+                                    if guild:
+                                        await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
+                                except Exception:
+                                    pass
+
+                    try:
+                        fut = asyncio.run_coroutine_threadsafe(_do_vc_connect(), loop)
+                        fut.result(timeout=6)
+                        joined_real += 1
+                    except Exception as exc:
+                        log_event("WARN", f"VC join issue on '{a['username']}': {exc}")
+
+            log_event("ACTION", f"{len(matched)} account(s) joined {srv_name} -> {vc_name} (live: {joined_real})")
         elif action == "leave":
             for a in matched:
                 if a.get("stay_247"):
@@ -652,7 +734,24 @@ def vc_action():
                 a["server_name"] = None
                 a["vc_id"] = None
                 a["vc_name"] = None
-            log_event("ACTION", f"VC leave executed (24/7 accounts remain locked)")
+                worker = selfbot_clients.get(a["id"])
+                if worker and worker.get("client") and worker.get("loop"):
+                    client = worker["client"]
+                    loop = worker["loop"]
+
+                    async def _do_vc_leave():
+                        for vc in list(getattr(client, "voice_clients", []) or []):
+                            try:
+                                await vc.disconnect(force=True)
+                            except Exception:
+                                pass
+
+                    try:
+                        fut = asyncio.run_coroutine_threadsafe(_do_vc_leave(), loop)
+                        fut.result(timeout=4)
+                    except Exception:
+                        pass
+            log_event("ACTION", "VC leave executed (24/7 accounts remain locked)")
         elif action == "mute":
             for a in matched:
                 a["muted"] = True
@@ -737,6 +836,9 @@ def status_update():
     target = (data.get("target") or "ALL").strip()
     presence = data.get("presence")
     stay_247 = data.get("stay_247")
+    has_emoji = "custom_emoji" in data
+    has_status = "custom_status" in data
+    clear_status = bool(data.get("clear_status"))
 
     with state_lock:
         matched = [
@@ -750,9 +852,26 @@ def status_update():
                 a["presence"] = presence
             if isinstance(stay_247, bool):
                 a["stay_247"] = stay_247
+            if clear_status:
+                a["custom_emoji"] = ""
+                a["custom_status"] = ""
+            else:
+                if has_emoji:
+                    a["custom_emoji"] = str(data.get("custom_emoji") or "").strip()
+                if has_status:
+                    a["custom_status"] = str(data.get("custom_status") or "").strip()
+
+            if presence in ("online", "dnd", "invisible", "idle") or has_emoji or has_status or clear_status:
+                apply_gateway_presence(a)
 
         if presence in ("online", "dnd", "invisible", "idle"):
             log_event("ACTION", f"Set presence '{presence.upper()}' for {len(matched)} account(s).")
+        if clear_status:
+            log_event("ACTION", f"Cleared custom status for {len(matched)} account(s).")
+        elif has_emoji or has_status:
+            sample = matched[0] if matched else {}
+            txt = f"{sample.get('custom_emoji', '')} {sample.get('custom_status', '')}".strip()
+            log_event("ACTION", f"Set custom status '{txt}' for {len(matched)} account(s).")
         if isinstance(stay_247, bool):
             log_event("ACTION", f"24/7 VC Lock turned {'ON' if stay_247 else 'OFF'} for {len(matched)} account(s).")
 
@@ -767,6 +886,8 @@ def clear_logs():
     with state_lock:
         activity_logs.clear()
     return jsonify({"ok": True})
+
+
 
 
 @app.route("/api/variables", methods=["POST"])
