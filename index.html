@@ -1,98 +1,122 @@
-
-
-index-v6
-
-Export
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Team CTK Dashboard v6</title>
+  <title>Team CTK Dashboard v7</title>
   <style>
     :root {
-      --bg: #050308;
-      --sidebar: #0b0712;
-      --card: #110c1c;
-      --border: #2a1845;
+      --bg: #07050d;
+      --sidebar: #0d0918;
+      --card: #130e24;
+      --surface-2: #0a0714;
+      --border: #311b54;
       --purple: #9d4edd;
-      --neon: #c77dff;
+      --neon: #d08aff;
+      --cyber: #b565ff;
       --danger: #ff3b6b;
       --ok: #00f5a0;
       --warn: #ffd166;
       --idle: #f59e0b;
-      --text: #f3ecff;
-      --muted: #9885b8;
+      --text: #f6f0ff;
+      --muted: #a390c4;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); min-height: 100vh; }
+    body {
+      background:
+        radial-gradient(circle at 15% 10%, rgba(157, 78, 221, 0.16), transparent 36%),
+        radial-gradient(circle at 88% 85%, rgba(199, 125, 255, 0.12), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
     .hidden { display: none !important; }
 
     /* Login View */
     .login-wrap {
-      max-width: 400px; margin: 14vh auto; background: var(--card);
+      max-width: 400px; margin: 14vh auto;
+      background: linear-gradient(165deg, #17102c 0%, var(--card) 100%);
       border: 1px solid var(--border); border-radius: 16px; padding: 30px;
-      box-shadow: 0 0 40px rgba(157, 78, 221, 0.28); display: flex; flex-direction: column; gap: 14px;
+      box-shadow: 0 12px 44px rgba(0, 0, 0, 0.65), 0 0 28px rgba(157, 78, 221, 0.25);
+      display: flex; flex-direction: column; gap: 14px;
     }
-    .login-wrap h1 { color: var(--neon); font-size: 1.55rem; text-align: center; }
+    .login-wrap h1 {
+      color: var(--neon); font-size: 1.55rem; text-align: center;
+      text-shadow: 0 0 14px rgba(199, 125, 255, 0.35);
+    }
 
     /* Layout */
     .app-shell { display: flex; min-height: 100vh; }
     .sidebar {
-      width: 245px; background: var(--sidebar); border-right: 1px solid var(--border);
+      width: 245px;
+      background: linear-gradient(180deg, #100b1f 0%, var(--sidebar) 100%);
+      border-right: 1px solid var(--border);
       padding: 18px 14px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0;
     }
-    .brand { font-size: 1.2rem; font-weight: 800; color: var(--neon); padding: 6px 8px 14px; border-bottom: 1px solid var(--border); }
+    .brand {
+      font-size: 1.2rem; font-weight: 800; color: var(--neon);
+      padding: 6px 8px 14px; border-bottom: 1px solid var(--border);
+      letter-spacing: 0.5px; text-shadow: 0 0 12px rgba(199, 125, 255, 0.3);
+    }
     .nav-btn {
       width: 100%; text-align: left; background: transparent; border: 1px solid transparent;
       color: var(--muted); padding: 11px 12px; border-radius: 10px; cursor: pointer;
       font-weight: 600; font-size: 0.9rem; display: flex; align-items: center; gap: 10px; transition: 0.15s;
     }
-    .nav-btn:hover { background: #19102a; color: var(--text); }
-    .nav-btn.active { background: rgba(157, 78, 221, 0.2); border-color: var(--purple); color: var(--neon); box-shadow: 0 0 12px rgba(157,78,221,0.2); }
+    .nav-btn:hover { background: #1d1333; color: var(--text); border-color: rgba(199, 125, 255, 0.22); }
+    .nav-btn.active {
+      background: linear-gradient(90deg, rgba(157, 78, 221, 0.26), rgba(199, 125, 255, 0.12));
+      border-color: var(--neon); color: var(--neon);
+      box-shadow: 0 0 14px rgba(157, 78, 221, 0.28);
+    }
     .sidebar-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
 
     .main { flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow-x: hidden; }
     .topbar {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px;
+      background: linear-gradient(135deg, #17102c 0%, var(--card) 100%);
+      border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
     }
     .stats { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85rem; color: var(--muted); }
     .stats b { color: var(--text); }
 
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      background: linear-gradient(160deg, #161029 0%, var(--card) 100%);
+      border: 1px solid var(--border); border-radius: 12px;
       padding: 18px; display: flex; flex-direction: column; gap: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
     .card h2 { font-size: 1.02rem; color: var(--neon); border-bottom: 1px solid var(--border); padding-bottom: 8px; }
     label { font-size: 0.8rem; color: var(--muted); }
 
     textarea, input[type="text"], input[type="password"], input[type="number"], input[type="url"], select {
-      width: 100%; background: #08050d; border: 1px solid var(--border); color: var(--text);
-      padding: 10px; border-radius: 8px; outline: none; font-size: 0.9rem;
+      width: 100%; background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 10px; border-radius: 8px; outline: none; font-size: 0.9rem; transition: 0.15s;
     }
-    textarea:focus, input:focus, select:focus { border-color: var(--neon); box-shadow: 0 0 8px rgba(199, 125, 255, 0.3); }
-    select option { background: #110c1c; color: var(--text); }
+    textarea:focus, input:focus, select:focus {
+      border-color: var(--neon); box-shadow: 0 0 10px rgba(199, 125, 255, 0.32);
+    }
+    select option { background: #130e24; color: var(--text); }
 
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
     button {
-      background: #1b112c; color: var(--text); border: 1px solid var(--purple);
+      background: #1f1436; color: var(--text); border: 1px solid var(--purple);
       padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.84rem;
       transition: 0.15s ease;
     }
-    button:hover { background: var(--purple); color: #fff; box-shadow: 0 0 12px rgba(157, 78, 221, 0.55); }
-    button.danger { border-color: var(--danger); color: #ffb3c6; }
-    button.danger:hover { background: var(--danger); color: #fff; }
-    button.ok { border-color: var(--ok); color: var(--ok); }
-    button.ok:hover { background: var(--ok); color: #050308; }
-    button.active { background: var(--purple); color: #fff; box-shadow: 0 0 10px var(--neon); }
+    button:hover { background: var(--purple); border-color: var(--neon); color: #fff; box-shadow: 0 0 14px rgba(157, 78, 221, 0.5); }
+    button.danger { border-color: var(--danger); color: #ffb3c6; background: rgba(255, 59, 107, 0.08); }
+    button.danger:hover { background: var(--danger); color: #fff; box-shadow: 0 0 14px rgba(255, 59, 107, 0.45); }
+    button.ok { border-color: var(--ok); color: var(--ok); background: rgba(0, 245, 160, 0.08); }
+    button.ok:hover { background: var(--ok); color: #050308; box-shadow: 0 0 14px rgba(0, 245, 160, 0.4); }
+    button.active { background: var(--purple); border-color: var(--neon); color: #fff; box-shadow: 0 0 12px var(--neon); }
 
     .badge { padding: 3px 8px; border-radius: 99px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; display: inline-flex; align-items: center; gap: 4px; }
     .badge.online { background: rgba(0,245,160,0.12); color: var(--ok); border: 1px solid var(--ok); }
     .badge.dnd { background: rgba(255,59,107,0.14); color: var(--danger); border: 1px solid var(--danger); }
-    .badge.invisible { background: rgba(152,133,184,0.16); color: var(--muted); border: 1px solid var(--muted); }
+    .badge.invisible { background: rgba(163,144,196,0.16); color: var(--muted); border: 1px solid var(--muted); }
     .badge.idle { background: rgba(245,158,11,0.14); color: var(--idle); border: 1px solid var(--idle); }
     .badge.vc { background: rgba(199,125,255,0.16); color: var(--neon); border: 1px solid var(--neon); }
 
@@ -106,19 +130,20 @@ Export
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     th { color: var(--muted); font-weight: 600; }
+    tr:hover td { background: rgba(157, 78, 221, 0.06); }
     .inline-num { width: 68px !important; padding: 5px 7px !important; font-size: 0.82rem !important; display: inline-block; }
 
-    .switch-row { display: flex; align-items: center; justify-content: space-between; background: #0a0612; border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; }
-    .yt-box { background: #08050d; border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .switch-row { display: flex; align-items: center; justify-content: space-between; background: #0c0818; border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; }
+    .yt-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
     .slider-wrap { display: flex; flex-direction: column; gap: 6px; }
     input[type="range"] { width: 100%; accent-color: var(--neon); cursor: pointer; }
 
     .console {
-      background: #050308; border: 1px solid var(--border); border-radius: 8px;
+      background: #06040c; border: 1px solid var(--border); border-radius: 8px;
       padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 0.82rem;
       display: flex; flex-direction: column; gap: 4px;
     }
-    .log-INFO { color: #b8c0ff; }
+    .log-INFO { color: #c4b5fd; }
     .log-ACTION { color: var(--ok); }
     .log-WARN { color: var(--warn); }
     .log-ERROR { color: var(--danger); }
@@ -253,7 +278,7 @@ Export
 
             <div class="slider-wrap">
               <label>Master Volume Boost: <b id="vol-label">100%</b></label>
-              <input type="range" id="vol-slider" min="0" max="2000" value="100" oninput="onVolInput(this.value)" onchange="saveState()" />
+              <input type="range" id="vol-slider" min="0" max="2000" value="100" oninput="onVolInput(this.value)" onchange="syncAudioSettings()" />
               <span id="vol-warn" style="color:var(--danger); font-size:0.78rem; display:none;">⚠ OVERDRIVE (&gt;500%)</span>
             </div>
 
@@ -341,7 +366,7 @@ Export
   </div>
 
   <script>
-    const SERVERS = [
+    const DEFAULT_SERVERS = [
       {
         id: "111000111000111",
         name: "Team CTK HQ",
@@ -368,13 +393,15 @@ Export
       }
     ];
 
-    const STORE_KEY = "team_ctk_db_v6";
-    const SESSION_KEY = "team_ctk_user_v6";
+    const STORE_KEY = "team_ctk_db_v7";
+    const SESSION_KEY = "team_ctk_user_v7";
+    const TOKEN_KEY = "team_ctk_auth_token_v7";
 
     let db = JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {
       users: {
         HUKUM: { username: "HUKUM", pass: "HUKUM1", role: "admin", limit: 100, created_by: "system" }
       },
+      servers: DEFAULT_SERVERS,
       accounts: [],
       audio: {
         volume: 100,
@@ -387,7 +414,11 @@ Export
     };
 
     let currentUser = localStorage.getItem(SESSION_KEY) || "";
-    let currentTab = "tokens";
+    let authToken = localStorage.getItem(TOKEN_KEY) || "";
+
+    function getServers() {
+      return (Array.isArray(db.servers) && db.servers.length > 0) ? db.servers : DEFAULT_SERVERS;
+    }
 
     function saveState() {
       localStorage.setItem(STORE_KEY, JSON.stringify(db));
@@ -412,8 +443,35 @@ Export
       return Number.isNaN(n) ? 1 : Math.max(1, Math.min(100, Math.round(n)));
     }
 
+    async function apiCall(path, method = "GET", body = null) {
+      const headers = { "Content-Type": "application/json" };
+      if (authToken) headers["Authorization"] = "Bearer " + authToken;
+      const opts = { method, headers };
+      if (body !== null) opts.body = JSON.stringify(body);
+      const res = await fetch(path, opts);
+      return res;
+    }
+
+    async function refreshFromBackend() {
+      if (!authToken) return;
+      try {
+        const res = await apiCall("/api/state", "GET");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.servers) && data.servers.length > 0) db.servers = data.servers;
+        if (Array.isArray(data.accounts)) db.accounts = data.accounts;
+        if (data.audio) db.audio = { ...db.audio, ...data.audio };
+        if (Array.isArray(data.logs)) db.logs = data.logs;
+        if (data.users && typeof data.users === "object") {
+          db.users = { ...db.users, ...data.users };
+        }
+        saveState();
+      } catch (e) {
+        // Standalone fallback
+      }
+    }
+
     function switchTab(tab) {
-      currentTab = tab;
       const titles = {
         tokens: "Tokens & Accounts",
         vc: "VC & YT Music",
@@ -447,19 +505,19 @@ Export
         });
         if (res.ok) {
           const data = await res.json();
-          if (!db.users[data.username]) {
-            db.users[data.username] = {
-              username: data.username,
-              pass: p,
-              role: data.role || "user",
-              limit: data.role === "admin" ? 100 : 10,
-              created_by: "server"
-            };
-          }
+          authToken = data.token || "";
+          localStorage.setItem(TOKEN_KEY, authToken);
+          db.users[data.username] = {
+            username: data.username,
+            pass: p,
+            role: data.role || "user",
+            limit: Number(data.limit || (data.role === "admin" ? 100 : 10)),
+            created_by: data.created_by || "server"
+          };
           currentUser = data.username;
           localStorage.setItem(SESSION_KEY, currentUser);
           errEl.innerText = "";
-          addLog("INFO", `${currentUser} logged in.`);
+          await refreshFromBackend();
           enterApp();
           return;
         }
@@ -485,7 +543,9 @@ Export
 
     function logout() {
       currentUser = "";
+      authToken = "";
       localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(TOKEN_KEY);
       document.getElementById("app-view").classList.add("hidden");
       document.getElementById("login-view").classList.remove("hidden");
     }
@@ -497,16 +557,32 @@ Export
 
       populateServersDropdown();
 
-      document.getElementById("vol-slider").value = db.audio.volume;
+      document.getElementById("vol-slider").value = db.audio.volume ?? 100;
       document.getElementById("yt-url").value = db.audio.yt_url || "";
-      onVolInput(db.audio.volume);
+      onVolInput(db.audio.volume ?? 100);
       render();
+    }
+
+    function populateServersDropdown() {
+      const srvSel = document.getElementById("server-select");
+      if (!srvSel) return;
+      const servers = getServers();
+      const curVal = srvSel.value;
+      srvSel.innerHTML = `<option value="">-- Choose a Server (${servers.length}) --</option>` +
+        servers.map((s, i) => `<option value="${s.id}">${i + 1}. ${s.name}</option>`).join("");
+      if (curVal && servers.some(s => s.id === curVal)) {
+        srvSel.value = curVal;
+      } else if (servers.length > 0) {
+        srvSel.value = servers[0].id;
+      }
+      onServerChange();
     }
 
     function onServerChange() {
       const srvId = document.getElementById("server-select").value;
       const vcSel = document.getElementById("vc-select");
-      const srv = SERVERS.find(s => s.id === srvId);
+      const servers = getServers();
+      const srv = servers.find(s => s.id === srvId);
       if (!srv) {
         vcSel.innerHTML = `<option value="">1 ▼ Select a server first</option>`;
         return;
@@ -516,7 +592,7 @@ Export
       ).join("");
     }
 
-    function createUser() {
+    async function createUser() {
       const me = db.users[currentUser];
       if (!me || (me.role !== "admin" && me.role !== "reseller")) return;
       const u = document.getElementById("new-username").value.trim();
@@ -525,6 +601,20 @@ Export
       let lim = clampBotCount(document.getElementById("new-limit").value);
 
       if (!u || !p) return alert("Enter username and password");
+
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/users", "POST", { username: u, password: p, role: r, limit: lim });
+          const data = await res.json();
+          if (!res.ok) return alert(data.error || "Failed to create account");
+          document.getElementById("new-username").value = "";
+          document.getElementById("new-password").value = "";
+          await refreshFromBackend();
+          render();
+          return;
+        } catch (e) {}
+      }
+
       if (db.users[u]) return alert("Username already exists");
       if (me.role === "reseller") {
         const used = Object.values(db.users).filter(x => x.created_by === me.username).reduce((s, x) => s + x.limit, 0);
@@ -539,12 +629,24 @@ Export
       render();
     }
 
-    function updateUserLimit(username) {
+    async function updateUserLimit(username) {
       const me = db.users[currentUser];
       const target = db.users[username];
       if (!me || !target || username === "HUKUM") return;
       const el = document.getElementById("lim-" + username);
       let newLim = clampBotCount(el.value);
+
+      if (authToken) {
+        try {
+          const res = await apiCall(`/api/users/${encodeURIComponent(username)}`, "PATCH", { limit: newLim });
+          const data = await res.json();
+          if (!res.ok) return alert(data.error || "Failed to update limit");
+          await refreshFromBackend();
+          render();
+          return;
+        } catch (e) {}
+      }
+
       if (me.role === "reseller") {
         const other = Object.values(db.users).filter(x => x.created_by === me.username && x.username !== username).reduce((s, x) => s + x.limit, 0);
         newLim = Math.min(newLim, Math.max(1, me.limit - other));
@@ -554,8 +656,18 @@ Export
       render();
     }
 
-    function deleteUser(u) {
+    async function deleteUser(u) {
       if (u === "HUKUM") return;
+      if (authToken) {
+        try {
+          const res = await apiCall(`/api/users/${encodeURIComponent(u)}`, "DELETE");
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
       delete db.users[u];
       db.accounts = db.accounts.filter(a => a.owner !== u);
       addLog("WARN", `Deleted '${u}'`);
@@ -599,7 +711,9 @@ Export
     async function importTokens(isDemo = false) {
       const me = db.users[currentUser];
       const rawText = document.getElementById("tokens-input").value;
-      const lines = rawText.split(/\r?\n/).filter(l => l.trim().length > 0);
+      const lines = rawText.split(/
+?
+/).filter(l => l.trim().length > 0);
       if (!lines.length) {
         showTokenFeedback("error", "Incorrect token — Please paste a token first.");
         return;
@@ -607,6 +721,31 @@ Export
 
       const btn = document.getElementById("btn-add-tokens");
       if (btn) btn.disabled = true;
+
+      if (authToken && !isDemo) {
+        try {
+          const res = await apiCall("/api/accounts", "POST", { raw_lines: lines });
+          const data = await res.json();
+          if (btn) btn.disabled = false;
+          document.getElementById("tokens-input").value = "";
+          if (!res.ok) {
+            showTokenFeedback("error", data.error || "Incorrect token");
+            await refreshFromBackend();
+            render();
+            return;
+          }
+          await refreshFromBackend();
+          if ((data.added || 0) > 0 && (data.failed || 0) === 0) {
+            showTokenFeedback("success", `Success! Added ${data.added} self-bot account(s).`);
+          } else if ((data.added || 0) > 0 && (data.failed || 0) > 0) {
+            showTokenFeedback("error", `Added ${data.added}, failed ${data.failed}: Incorrect token`);
+          } else {
+            showTokenFeedback("error", "Incorrect token");
+          }
+          render();
+          return;
+        } catch (e) {}
+      }
 
       let owned = db.accounts.filter(a => a.owner === me.username).length;
       let added = 0;
@@ -683,19 +822,39 @@ Export
       for (let i = 1; i <= n; i++) {
         demo.push(`CTK_Bot_${db.accounts.length + i}:MTEx${Date.now().toString().slice(-4)}.DEMO${i}.VALIDKEY${i}XYZ`);
       }
-      document.getElementById("tokens-input").value = demo.join("\n");
+      document.getElementById("tokens-input").value = demo.join("
+");
       importTokens(true);
     }
 
-    function clearMyTokens() {
+    async function clearMyTokens() {
       const me = db.users[currentUser];
+      if (authToken) {
+        try {
+          await apiCall("/api/accounts/clear", "POST", {});
+          await refreshFromBackend();
+          showTokenFeedback("success", "Cleared all accounts.");
+          render();
+          return;
+        } catch (e) {}
+      }
       db.accounts = db.accounts.filter(a => a.owner !== me.username);
       addLog("WARN", `${me.username} cleared all accounts.`);
       showTokenFeedback("success", "Cleared all accounts.");
       render();
     }
 
-    function removeSingleAccount(id) {
+    async function removeSingleAccount(id) {
+      if (authToken) {
+        try {
+          const res = await apiCall(`/api/accounts/${encodeURIComponent(id)}`, "DELETE");
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
       db.accounts = db.accounts.filter(a => a.id !== id);
       addLog("WARN", "Removed 1 account.");
       render();
@@ -707,12 +866,32 @@ Export
       return db.accounts.filter(a => (me.role === "admin" || a.owner === me.username) && (target === "ALL" || a.id === target));
     }
 
-    function vcJoinSelected() {
+    async function vcJoinSelected() {
       const srvSel = document.getElementById("server-select");
       const vcSel = document.getElementById("vc-select");
+      const targetVal = document.getElementById("vc-account-select").value;
       if (!srvSel.value || !vcSel.value) return alert("Select a Server and Voice Channel first.");
       const srvName = srvSel.options[srvSel.selectedIndex].text.replace(/^\d+\.\s*/, "");
       const vcName = vcSel.options[vcSel.selectedIndex].text.replace(/^\d+\.\s*/, "");
+
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/vc/action", "POST", {
+            action: "join",
+            target: targetVal,
+            server_id: srvSel.value,
+            server_name: srvName,
+            vc_id: vcSel.value,
+            vc_name: vcName
+          });
+          const data = await res.json();
+          if (!res.ok) return alert(data.error || "Failed to join VC");
+          await refreshFromBackend();
+          render();
+          return;
+        } catch (e) {}
+      }
+
       const list = getTargetAccounts("vc-account-select");
       if (!list.length) return alert("Add an account first in Tokens & Accounts.");
       list.forEach(a => {
@@ -725,7 +904,22 @@ Export
       render();
     }
 
-    function vcBulk(action) {
+    async function vcBulk(action) {
+      const targetVal = document.getElementById("vc-account-select").value;
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/vc/action", "POST", {
+            action,
+            target: targetVal
+          });
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
+
       const list = getTargetAccounts("vc-account-select");
       list.forEach(a => {
         if (action === "leave") {
@@ -741,27 +935,76 @@ Export
       render();
     }
 
-    function playYouTube() {
+    async function syncAudioSettings() {
+      saveState();
+      if (!authToken) return;
+      try {
+        await apiCall("/api/audio/control", "POST", {
+          action: "update",
+          yt_url: db.audio.yt_url,
+          loop: db.audio.loop,
+          volume: db.audio.volume,
+          filters: db.audio.filters
+        });
+        await refreshFromBackend();
+      } catch (e) {}
+    }
+
+    async function playYouTube() {
       const url = document.getElementById("yt-url").value.trim();
       if (!url) return alert("Paste a YouTube URL first.");
       db.audio.yt_url = url;
       db.audio.playing = true;
       const srvSel = document.getElementById("server-select");
       const vcSel = document.getElementById("vc-select");
+      const srvName = srvSel.value ? srvSel.options[srvSel.selectedIndex].text.replace(/^\d+\.\s*/, "") : null;
+      const vcName = vcSel.value ? vcSel.options[vcSel.selectedIndex].text.replace(/^\d+\.\s*/, "") : null;
+
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/audio/control", "POST", {
+            action: "play",
+            yt_url: url,
+            loop: db.audio.loop,
+            volume: db.audio.volume,
+            filters: db.audio.filters,
+            target: document.getElementById("vc-account-select").value,
+            server_id: srvSel.value || null,
+            server_name: srvName,
+            vc_id: vcSel.value || null,
+            vc_name: vcName
+          });
+          const data = await res.json();
+          if (!res.ok) return alert(data.error || "Failed to start audio");
+          await refreshFromBackend();
+          render();
+          return;
+        } catch (e) {}
+      }
+
       if (srvSel.value && vcSel.value) vcJoinSelected();
       addLog("ACTION", `Playing YT Audio: ${url} | Loop: ${db.audio.loop ? "ON" : "OFF"}`);
       render();
     }
 
-    function stopYouTube() {
+    async function stopYouTube() {
       db.audio.playing = false;
+      if (authToken) {
+        try {
+          await apiCall("/api/audio/control", "POST", { action: "stop" });
+          await refreshFromBackend();
+          render();
+          return;
+        } catch (e) {}
+      }
       addLog("WARN", "Stopped YT Audio playback.");
       render();
     }
 
-    function toggleLoop() {
+    async function toggleLoop() {
       db.audio.loop = !db.audio.loop;
       addLog("INFO", `Loop Audio turned ${db.audio.loop ? "ON" : "OFF"}`);
+      await syncAudioSettings();
       render();
     }
 
@@ -771,14 +1014,30 @@ Export
       document.getElementById("vol-warn").style.display = Number(val) > 500 ? "block" : "none";
     }
 
-    function toggleFilter(name) {
+    async function toggleFilter(name) {
       db.audio.filters[name] = !db.audio.filters[name];
       addLog("INFO", `Filter '${name}' ${db.audio.filters[name] ? "ON" : "OFF"}`);
+      await syncAudioSettings();
       render();
     }
 
-    function setPresence(mode) {
+    async function setPresence(mode) {
       db.global_presence = mode;
+      const targetVal = document.getElementById("status-account-select").value;
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/status/update", "POST", {
+            target: targetVal,
+            presence: mode
+          });
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
+
       const list = getTargetAccounts("status-account-select");
       if (list.length) {
         list.forEach(a => a.presence = mode);
@@ -790,8 +1049,23 @@ Export
       render();
     }
 
-    function set247(enabled) {
+    async function set247(enabled) {
       db.global_247 = enabled;
+      const targetVal = document.getElementById("status-account-select").value;
+      if (authToken) {
+        try {
+          const res = await apiCall("/api/status/update", "POST", {
+            target: targetVal,
+            stay_247: enabled
+          });
+          if (res.ok) {
+            await refreshFromBackend();
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
+
       const list = getTargetAccounts("status-account-select");
       if (list.length) {
         list.forEach(a => a.stay_247 = enabled);
@@ -803,7 +1077,15 @@ Export
       render();
     }
 
-    function clearLogs() {
+    async function clearLogs() {
+      if (authToken) {
+        try {
+          await apiCall("/api/logs/clear", "POST", {});
+          await refreshFromBackend();
+          render();
+          return;
+        } catch (e) {}
+      }
       db.logs = [];
       saveState();
       render();
@@ -832,7 +1114,7 @@ Export
         ? `Status: Playing YT Audio (${db.audio.loop ? "Loop ON - repeats until stopped" : "Loop OFF"})`
         : "Status: Idle";
 
-      for (const [k, v] of Object.entries(db.audio.filters)) {
+      for (const [k, v] of Object.entries(db.audio.filters || {})) {
         const el = document.getElementById("f-" + k);
         if (el) el.classList.toggle("active", v);
       }
@@ -889,25 +1171,20 @@ Export
       if (lFb) lFb.innerText = `24/7 Lock Status: ${cur247 ? "ON" : "OFF"}`;
 
       document.getElementById("console-box").innerHTML = db.logs
-        .map(l => `<div class="log-${l.level}">[${l.ts}] [${l.level}] ${l.msg}</div>`).join("");
+        .map(l => `<div class="log-${l.level}">[${l.ts || l.timestamp}] [${l.level}] ${l.msg || l.message}</div>`).join("");
     }
 
-    function populateServersDropdown() {
-      const srvSel = document.getElementById("server-select");
-      if (!srvSel) return;
-      const curVal = srvSel.value;
-      srvSel.innerHTML = `<option value="">-- Choose a Server (${SERVERS.length}) --</option>` +
-        SERVERS.map((s, i) => `<option value="${s.id}">${i + 1}. ${s.name}</option>`).join("");
-      if (curVal && SERVERS.some(s => s.id === curVal)) {
-        srvSel.value = curVal;
-      } else if (SERVERS.length > 0) {
-        srvSel.value = SERVERS[0].id;
+    setInterval(() => {
+      if (currentUser && authToken) {
+        refreshFromBackend().then(render);
       }
-      onServerChange();
-    }
+    }, 5000);
 
-    if (currentUser && db.users[currentUser]) enterApp();
-    else populateServersDropdown();
+    if (currentUser && db.users[currentUser]) {
+      refreshFromBackend().finally(enterApp);
+    } else {
+      populateServersDropdown();
+    }
   </script>
 </body>
 </html>
