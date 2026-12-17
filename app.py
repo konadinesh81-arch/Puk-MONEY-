@@ -301,6 +301,69 @@ def stop_selfbot_worker(acc_id: str):
             pass
 
 
+def _play_on_voice_clients(stream_source: str, ff_filter: str, vol_pct: int):
+    played_any = False
+    try:
+        import discord
+    except Exception:
+        return False, "discord library not available"
+
+    if not shutil.which("ffmpeg"):
+        return False, "ffmpeg binary not found on server"
+
+    with state_lock:
+        active_workers = []
+        for acc in accounts:
+            w = selfbot_clients.get(acc["id"])
+            if w and w.get("client") and w.get("loop"):
+                active_workers.append((acc, w["client"], w["loop"]))
+
+    for acc, client, loop in active_workers:
+        target_vc_id = str(acc.get("vc_id") or "")
+
+        async def _start_vc_stream(c=client, cid=target_vc_id, src=stream_source, af=ff_filter, v=vol_pct):
+            for vc in list(getattr(c, "voice_clients", []) or []):
+                ch_id = str(getattr(getattr(vc, "channel", None), "id", "") or "")
+                if cid and ch_id and ch_id != cid:
+                    continue
+                if not getattr(vc, "is_connected", lambda: False)():
+                    continue
+                try:
+                    if vc.is_playing():
+                        vc.stop()
+                except Exception:
+                    pass
+                try:
+                    ffmpeg_opts = {
+                        "before_options": "-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+                        "options": f"-vn -af {af}" if af else "-vn",
+                    }
+                    src_audio = discord.FFmpegPCMAudio(src, **ffmpeg_opts)
+                    gain = max(0.0, float(v) / 100.0)
+                    vol_audio = discord.PCMVolumeTransformer(src_audio, volume=gain)
+                    vc.play(vol_audio)
+                    return True
+                except Exception as exc:
+                    return f"vc.play failed: {exc}"
+            return "no active connected VoiceClient found"
+
+        try:
+            fut = asyncio.run_coroutine_threadsafe(_start_vc_stream(), loop)
+            res = fut.result(timeout=6)
+            if res is True:
+                played_any = True
+            elif isinstance(res, str):
+                with state_lock:
+                    log_event("WARN", f"[{acc.get('username')}] VC audio note: {res}")
+        except Exception as exc:
+            with state_lock:
+                log_event("WARN", f"[{acc.get('username')}] VC stream dispatch failed: {exc}")
+
+    if played_any:
+        return True, ""
+    return False, "Could not stream to Discord VC (check PyNaCl/FFmpeg & that account is connected in VC)"
+
+
 def run_audio_loop():
     while not audio_stop_event.is_set():
         with state_lock:
@@ -308,6 +371,7 @@ def run_audio_loop():
             snap = dict(audio_state)
             should_loop = audio_state["loop"]
             ff_filter = build_ffmpeg_filter()
+            vol_pct = int(audio_state.get("volume", 100))
 
         if not is_playing:
             time.sleep(0.4)
@@ -321,44 +385,41 @@ def run_audio_loop():
             time.sleep(0.5)
             continue
 
-        if shutil.which("ffmpeg"):
-            cmd = [
-                "ffmpeg",
-                "-nostdin",
-                "-loglevel",
-                "error",
-                "-re",
-                "-i",
-                stream_source,
-                "-af",
-                ff_filter,
-                "-f",
-                "null",
-                "-",
-            ]
-            try:
-                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                while proc.poll() is None and not audio_stop_event.is_set():
-                    with state_lock:
-                        if not audio_state["playing"]:
-                            proc.terminate()
+        ok, vc_err = _play_on_voice_clients(stream_source, ff_filter, vol_pct)
+        if not ok:
+            with state_lock:
+                audio_state["playing"] = False
+                log_event("ERROR", vc_err)
+            time.sleep(0.5)
+            continue
+
+        # Keep loop alive while streaming to Discord voice clients
+        while not audio_stop_event.is_set():
+            with state_lock:
+                if not audio_state["playing"]:
+                    break
+            any_still_playing = False
+            with state_lock:
+                workers = list(selfbot_clients.values())
+            for w in workers:
+                c = w.get("client")
+                for vc in list(getattr(c, "voice_clients", []) or []):
+                    try:
+                        if vc.is_playing():
+                            any_still_playing = True
                             break
-                    time.sleep(0.35)
-            except Exception as exc:
-                with state_lock:
-                    log_event("WARN", f"FFmpeg playback error: {exc}")
-                time.sleep(1)
-        else:
-            while not audio_stop_event.is_set():
-                with state_lock:
-                    if not audio_state["playing"]:
-                        break
-                time.sleep(0.5)
+                    except Exception:
+                        pass
+                if any_still_playing:
+                    break
+            if not any_still_playing:
+                break
+            time.sleep(0.5)
 
         with state_lock:
             if not should_loop or not audio_state["playing"]:
                 audio_state["playing"] = False
-                log_event("INFO", "Audio playback finished.")
+                log_event("INFO", "VC audio playback finished.")
 
 
 def ensure_audio_thread():
@@ -971,6 +1032,21 @@ def audio_control():
             )
         elif action == "stop":
             audio_state["playing"] = False
+            for w in list(selfbot_clients.values()):
+                c = w.get("client")
+                l = w.get("loop")
+                if c and l:
+                    async def _stop_vc(client=c):
+                        for vc in list(getattr(client, "voice_clients", []) or []):
+                            try:
+                                if vc.is_playing():
+                                    vc.stop()
+                            except Exception:
+                                pass
+                    try:
+                        asyncio.run_coroutine_threadsafe(_stop_vc(), l)
+                    except Exception:
+                        pass
             log_event("WARN", "Stopped audio playback.")
         elif action == "update":
             log_event("INFO", f"Updated audio settings (Vol: {audio_state['volume']}%, Loop: {'ON' if audio_state['loop'] else 'OFF'})")
@@ -1073,3 +1149,4 @@ if __name__ == "__main__":
     ensure_audio_thread()
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=False)
+```[cite: 10, 11]
