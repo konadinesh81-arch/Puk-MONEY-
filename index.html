@@ -1,9 +1,15 @@
+
+
+index-v6
+
+Export
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Team CTK Dashboard v4</title>
+  <title>Team CTK Dashboard v6</title>
   <style>
     :root {
       --bg: #050308;
@@ -89,7 +95,6 @@
     .badge.invisible { background: rgba(152,133,184,0.16); color: var(--muted); border: 1px solid var(--muted); }
     .badge.idle { background: rgba(245,158,11,0.14); color: var(--idle); border: 1px solid var(--idle); }
     .badge.vc { background: rgba(199,125,255,0.16); color: var(--neon); border: 1px solid var(--neon); }
-    .badge.err { background: rgba(255,59,107,0.16); color: var(--danger); border: 1px solid var(--danger); }
 
     .alert-box {
       padding: 10px 12px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
@@ -140,7 +145,6 @@
 
   <!-- MAIN APP -->
   <div id="app-view" class="app-shell hidden">
-    <!-- SIDEBAR CATEGORIES -->
     <aside class="sidebar">
       <div class="brand">⚡ TEAM CTK</div>
       <button class="nav-btn active" id="tab-tokens" onclick="switchTab('tokens')">🔑 Tokens &amp; Accounts</button>
@@ -154,7 +158,6 @@
       </div>
     </aside>
 
-    <!-- CONTENT AREA -->
     <main class="main">
       <div class="topbar">
         <div>
@@ -276,7 +279,7 @@
             <div class="btn-row">
               <button class="ok" onclick="setPresence('online')">🟢 Active (Online)</button>
               <button class="danger" onclick="setPresence('dnd')">⛔ Do Not Disturb</button>
-              <button class="invisible" onclick="setPresence('invisible')">⚫ Invisible</button>
+              <button onclick="setPresence('invisible')">⚫ Invisible</button>
               <button onclick="setPresence('idle')">🌙 Idle</button>
             </div>
           </div>
@@ -363,8 +366,8 @@
       }
     ];
 
-    const STORE_KEY = "team_ctk_db_v4";
-    const SESSION_KEY = "team_ctk_user_v4";
+    const STORE_KEY = "team_ctk_db_v6";
+    const SESSION_KEY = "team_ctk_user_v6";
 
     let db = JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {
       users: {
@@ -424,17 +427,55 @@
       render();
     }
 
-    function doLogin() {
+    async function doLogin() {
       const u = document.getElementById("login-user").value.trim();
       const p = document.getElementById("login-pass").value;
+      const errEl = document.getElementById("login-err");
+      if (!u || !p) {
+        errEl.innerText = "Please enter username and password";
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: u, password: p })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (!db.users[data.username]) {
+            db.users[data.username] = {
+              username: data.username,
+              pass: p,
+              role: data.role || "user",
+              limit: data.role === "admin" ? 100 : 10,
+              created_by: "server"
+            };
+          }
+          currentUser = data.username;
+          localStorage.setItem(SESSION_KEY, currentUser);
+          errEl.innerText = "";
+          addLog("INFO", `${currentUser} logged in.`);
+          enterApp();
+          return;
+        }
+        if (res.status === 401) {
+          errEl.innerText = "Invalid username or password";
+          return;
+        }
+      } catch (e) {
+        // Fallback when opened without backend server
+      }
+
       const found = db.users[u];
       if (!found || found.pass !== p) {
-        document.getElementById("login-err").innerText = "Invalid username or password";
+        errEl.innerText = "Invalid username or password";
         return;
       }
       currentUser = u;
       localStorage.setItem(SESSION_KEY, u);
-      document.getElementById("login-err").innerText = "";
+      errEl.innerText = "";
       addLog("INFO", `${u} (${found.role}) logged in.`);
       enterApp();
     }
@@ -558,9 +599,7 @@
     async function importTokens(isDemo = false) {
       const me = db.users[currentUser];
       const rawText = document.getElementById("tokens-input").value;
-      const lines = rawText.split(/
-?
-/).filter(l => l.trim().length > 0);
+      const lines = rawText.split(/\r?\n/).filter(l => l.trim().length > 0);
       if (!lines.length) {
         showTokenFeedback("error", "Incorrect token — Please paste a token first.");
         return;
@@ -644,8 +683,7 @@
       for (let i = 1; i <= n; i++) {
         demo.push(`CTK_Bot_${db.accounts.length + i}:MTEx${Date.now().toString().slice(-4)}.DEMO${i}.VALIDKEY${i}XYZ`);
       }
-      document.getElementById("tokens-input").value = demo.join("
-");
+      document.getElementById("tokens-input").value = demo.join("\n");
       importTokens(true);
     }
 
