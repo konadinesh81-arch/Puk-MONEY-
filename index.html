@@ -1,9 +1,3 @@
-
-
-index
-
-Export
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -830,8 +824,7 @@ Export
       for (let i = 1; i <= n; i++) {
         demo.push(`CTK_Bot_${db.accounts.length + i}:MTEx${Date.now().toString().slice(-4)}.DEMO${i}.VALIDKEY${i}XYZ`);
       }
-      document.getElementById("tokens-input").value = demo.join("
-");
+      document.getElementById("tokens-input").value = demo.join("\n");
       importTokens(true);
     }
 
