@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Team CTK Dashboard v3</title>
+  <title>Team CTK Dashboard v4</title>
   <style>
     :root {
       --bg: #050308;
@@ -27,7 +27,7 @@
     .login-wrap {
       max-width: 400px; margin: 14vh auto; background: var(--card);
       border: 1px solid var(--border); border-radius: 16px; padding: 30px;
-      box-shadow: 0 0 40px rgba(157, 78, 221, 0.25); display: flex; flex-direction: column; gap: 14px;
+      box-shadow: 0 0 40px rgba(157, 78, 221, 0.28); display: flex; flex-direction: column; gap: 14px;
     }
     .login-wrap h1 { color: var(--neon); font-size: 1.55rem; text-align: center; }
 
@@ -95,8 +95,8 @@
       padding: 10px 12px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
       display: none;
     }
-    .alert-box.error { display: block; background: rgba(255,59,107,0.12); border: 1px solid var(--danger); color: #ff8fa8; }
-    .alert-box.success { display: block; background: rgba(0,245,160,0.1); border: 1px solid var(--ok); color: var(--ok); }
+    .alert-box.error { display: block; background: rgba(255,59,107,0.14); border: 1px solid var(--danger); color: #ff8fa8; }
+    .alert-box.success { display: block; background: rgba(0,245,160,0.12); border: 1px solid var(--ok); color: var(--ok); }
 
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -173,7 +173,7 @@
       <section id="sec-tokens" class="cat-sec">
         <div class="card">
           <h2>🔑 Add Bot Tokens (<span id="token-cap-label">0/0</span>)</h2>
-          <label>Format: Paste <b>token</b> OR <b>username:token</b> (one per line). If a token fails login/validation, it will show <b>Incorrect token</b>.</label>
+          <label>Format: Paste <b>token</b> OR <b>username:token</b> (one per line). If login fails, it shows <b>Incorrect token</b>.</label>
           <textarea id="tokens-input" rows="4" placeholder="Paste valid Discord token here...&#10;Example:&#10;CTK_Alpha:YOUR_REAL_TOKEN_HERE"></textarea>
           <div id="token-feedback" class="alert-box"></div>
           <div class="btn-row">
@@ -276,7 +276,7 @@
             <div class="btn-row">
               <button class="ok" onclick="setPresence('online')">🟢 Active (Online)</button>
               <button class="danger" onclick="setPresence('dnd')">⛔ Do Not Disturb</button>
-              <button onclick="setPresence('invisible')">⚫ Invisible</button>
+              <button class="invisible" onclick="setPresence('invisible')">⚫ Invisible</button>
               <button onclick="setPresence('idle')">🌙 Idle</button>
             </div>
           </div>
@@ -363,8 +363,8 @@
       }
     ];
 
-    const STORE_KEY = "team_ctk_db_v3";
-    const SESSION_KEY = "team_ctk_user_v3";
+    const STORE_KEY = "team_ctk_db_v4";
+    const SESSION_KEY = "team_ctk_user_v4";
 
     let db = JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {
       users: {
@@ -531,7 +531,6 @@
       return { username: `CTK_User_${idx}`, token: clean };
     }
 
-    // Validates Discord token format (3 base64url segments separated by dots)
     function isValidTokenFormat(token) {
       if (!token || typeof token !== "string") return false;
       const parts = token.trim().split(".");
@@ -547,10 +546,8 @@
           body: JSON.stringify({ token })
         });
         if (!res.ok) return { ok: false, error: "Incorrect token" };
-        const data = await res.json();
-        return data;
+        return await res.json();
       } catch (e) {
-        // Fallback when opened as standalone local HTML without Flask server
         if (isValidTokenFormat(token)) {
           return { ok: true, standalone: true };
         }
@@ -561,7 +558,8 @@
     async function importTokens(isDemo = false) {
       const me = db.users[currentUser];
       const rawText = document.getElementById("tokens-input").value;
-      const lines = rawText.split(/?
+      const lines = rawText.split(/
+?
 /).filter(l => l.trim().length > 0);
       if (!lines.length) {
         showTokenFeedback("error", "Incorrect token — Please paste a token first.");
@@ -600,9 +598,7 @@
             addLog("ERROR", `Incorrect token for '${parsed.username}' — login failed.`);
             continue;
           }
-          if (check.username) {
-            finalUsername = check.username;
-          }
+          if (check.username) finalUsername = check.username;
         }
 
         const masked = parsed.token.length > 10 ? parsed.token.slice(0, 6) + "..." + parsed.token.slice(-4) : "***";
@@ -793,7 +789,6 @@
         if (el) el.classList.toggle("active", v);
       }
 
-      // Admin Tab visibility
       const isMgr = me.role === "admin" || me.role === "reseller";
       document.getElementById("tab-admin").classList.toggle("hidden", !isMgr);
       if (isMgr) {
@@ -815,13 +810,11 @@
         }).join("");
       }
 
-      // Populate account dropdowns
       const opts = `<option value="ALL">All Accounts (${myAccs.length})</option>` +
         myAccs.map((a, i) => `<option value="${a.id}">${i + 1}. ${a.username} ${a.vc_name ? "(" + a.vc_name + ")" : ""}</option>`).join("");
       document.getElementById("vc-account-select").innerHTML = opts;
       document.getElementById("status-account-select").innerHTML = opts;
 
-      // Render Accounts table
       const tbody = document.getElementById("accounts-body");
       if (!myAccs.length) {
         tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted); text-align:center;">No accounts added yet. Paste username:token above!</td></tr>';
@@ -840,7 +833,6 @@
         `).join("");
       }
 
-      // Console
       document.getElementById("console-box").innerHTML = db.logs
         .map(l => `<div class="log-${l.level}">[${l.ts}] [${l.level}] ${l.msg}</div>`).join("");
     }
