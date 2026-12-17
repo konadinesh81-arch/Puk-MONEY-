@@ -277,10 +277,28 @@
           </div>
 
           <div class="card">
-            <h2>🎵 YouTube Audio URL &amp; Loop Player</h2>
+            <h2>🎵 YouTube URL &amp; Voice File Player</h2>
             <div class="yt-box">
-              <label>YouTube URL (Audio plays in selected VC)</label>
-              <input type="url" id="yt-url" placeholder="https://www.youtube.com/watch?v=..." />
+              <label>Source Mode</label>
+              <div class="btn-row">
+                <button id="mode-yt" class="active" onclick="setAudioMode('yt')">▶ YouTube URL</button>
+                <button id="mode-file" onclick="setAudioMode('file')">🎤 Voice / Audio File</button>
+              </div>
+
+              <div id="box-yt-input" style="display:flex; flex-direction:column; gap:8px;">
+                <label>YouTube URL (Audio plays in selected VC)</label>
+                <input type="url" id="yt-url" placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..." oninput="db.audio.yt_url = this.value.trim(); saveState();" />
+                <div id="yt-embed-wrap" style="display:none; border-radius:8px; overflow:hidden; border:1px solid var(--border); background:#06040c;">
+                  <iframe id="yt-audio-frame" width="100%" height="68" allow="autoplay; encrypted-media" style="border:0; display:block;"></iframe>
+                </div>
+              </div>
+
+              <div id="box-file-input" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                <label>Upload Voice / Audio File (MP3, WAV, OGG, M4A, WEBM — auto plays when selected)</label>
+                <input type="file" id="voice-file-input" accept="audio/*" onchange="onVoiceFileSelected(event)" />
+                <div id="voice-file-name" style="font-size:0.8rem; color:var(--neon);">No voice file selected</div>
+                <audio id="local-voice-player" controls style="width:100%; height:34px; display:none;"></audio>
+              </div>
 
               <div class="switch-row">
                 <span>🔁 <b>Loop Audio</b> (Repeat until stopped)</span>
@@ -974,45 +992,171 @@
       } catch (e) {}
     }
 
-    async function playYouTube() {
-      const url = document.getElementById("yt-url").value.trim();
-      if (!url) return alert("Paste a YouTube URL first.");
-      db.audio.yt_url = url;
+    function setAudioMode(mode) {
+      db.audio.source_mode = mode === "file" ? "file" : "yt";
+      document.getElementById("mode-yt").classList.toggle("active", db.audio.source_mode === "yt");
+      document.getElementById("mode-file").classList.toggle("active", db.audio.source_mode === "file");
+      document.getElementById("box-yt-input").classList.toggle("hidden", db.audio.source_mode !== "yt");
+      document.getElementById("box-file-input").classList.toggle("hidden", db.audio.source_mode !== "file");
+      saveState();
+    }
+
+    function extractYouTubeId(rawUrl) {
+      if (!rawUrl) return "";
+      const m = rawUrl.match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|v\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+      return m ? m[1] : "";
+    }
+
+    function updateYtEmbedPlayer(url, shouldPlay) {
+      const wrap = document.getElementById("yt-embed-wrap");
+      const frame = document.getElementById("yt-audio-frame");
+      if (!wrap || !frame) return;
+      const vid = extractYouTubeId(url);
+      if (!vid || !shouldPlay) {
+        frame.src = "";
+        wrap.style.display = "none";
+        return;
+      }
+      const loopParam = db.audio.loop ? `&loop=1&playlist=${vid}` : "";
+      frame.src = `https://www.youtube.com/embed/${vid}?autoplay=1${loopParam}`;
+      wrap.style.display = "block";
+    }
+
+    async function ensureJoinedVcBeforeAudio(srvSel, vcSel) {
+      let srvId = srvSel && srvSel.value ? srvSel.value : "";
+      let vcId = vcSel && vcSel.value ? vcSel.value : "";
+      let srvName = srvSel && srvSel.value ? srvSel.options[srvSel.selectedIndex].text.replace(/^\d+\.\s*/, "") : "";
+      let vcName = vcSel && vcSel.value ? vcSel.options[vcSel.selectedIndex].text.replace(/^\d+\.\s*/, "") : "";
+
+      if ((!srvId || !vcId) && getServers().length > 0) {
+        const firstSrv = getServers()[0];
+        srvId = firstSrv.id;
+        srvName = firstSrv.name;
+        const vcs = Array.isArray(firstSrv.voice_channels) ? firstSrv.voice_channels : [];
+        vcId = vcs.length > 0 ? vcs[0].id : "default_vc";
+        vcName = vcs.length > 0 ? vcs[0].name : "General VC";
+      }
+
+      if (srvId && vcId) {
+        const me = db.users[currentUser];
+        const targetVal = document.getElementById("vc-account-select").value;
+        const list = (db.accounts || []).filter(a =>
+          (!me || me.role === "admin" || a.owner === me.username) &&
+          (targetVal === "ALL" || a.id === targetVal)
+        );
+        list.forEach(a => {
+          a.server_id = srvId;
+          a.server_name = srvName;
+          a.vc_id = vcId;
+          a.vc_name = vcName;
+        });
+      }
+      return { srvId, srvName, vcId, vcName };
+    }
+
+    async function onVoiceFileSelected(event) {
+      const file = event && event.target && event.target.files && event.target.files[0];
+      if (!file) return;
+      setAudioMode("file");
+      db.audio.audio_file_name = file.name;
+      document.getElementById("voice-file-name").innerText = `Selected: ${file.name}`;
+
+      const player = document.getElementById("local-voice-player");
+      if (player) {
+        player.src = URL.createObjectURL(file);
+        player.loop = Boolean(db.audio.loop);
+        player.volume = Math.min(1, Math.max(0, (db.audio.volume ?? 100) / 100));
+        player.style.display = "block";
+        player.play().catch(() => {});
+      }
+
+      if (authToken) {
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          await fetch("/api/audio/upload", {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + authToken },
+            body: fd
+          });
+        } catch (e) {}
+      }
+
+      addLog("ACTION", `Voice file selected & playing: ${file.name}`);
+      await playYouTube(true);
+    }
+
+    async function playYouTube(fromFileUpload = false) {
+      const mode = db.audio.source_mode || "yt";
+      const url = (document.getElementById("yt-url").value || db.audio.yt_url || "").trim();
+
+      if (mode === "yt") {
+        if (!url) {
+          if (fromFileUpload) return;
+          return alert("Paste a YouTube URL first.");
+        }
+        db.audio.yt_url = url;
+        updateYtEmbedPlayer(url, true);
+      } else {
+        if (!db.audio.audio_file_name) {
+          return alert("Select or upload a voice/audio file first.");
+        }
+        updateYtEmbedPlayer("", false);
+        const player = document.getElementById("local-voice-player");
+        if (player && player.src) {
+          player.loop = Boolean(db.audio.loop);
+          player.style.display = "block";
+          player.play().catch(() => {});
+        }
+      }
+
       db.audio.playing = true;
       const srvSel = document.getElementById("server-select");
       const vcSel = document.getElementById("vc-select");
-      const srvName = srvSel.value ? srvSel.options[srvSel.selectedIndex].text.replace(/^\d+\.\s*/, "") : null;
-      const vcName = vcSel.value ? vcSel.options[vcSel.selectedIndex].text.replace(/^\d+\.\s*/, "") : null;
+      const vcInfo = await ensureJoinedVcBeforeAudio(srvSel, vcSel);
 
       if (authToken) {
         try {
           const res = await apiCall("/api/audio/control", "POST", {
             action: "play",
+            source_mode: mode,
             yt_url: url,
+            audio_file_name: db.audio.audio_file_name || "",
             loop: db.audio.loop,
             volume: db.audio.volume,
             filters: db.audio.filters,
             target: document.getElementById("vc-account-select").value,
-            server_id: srvSel.value || null,
-            server_name: srvName,
-            vc_id: vcSel.value || null,
-            vc_name: vcName
+            server_id: vcInfo.srvId || null,
+            server_name: vcInfo.srvName || null,
+            vc_id: vcInfo.vcId || null,
+            vc_name: vcInfo.vcName || null
           });
           const data = await res.json();
-          if (!res.ok) return alert(data.error || "Failed to start audio");
+          if (!res.ok) {
+            if (mode === "yt") {
+              addLog("WARN", `Backend YT stream note: ${data.error || "Playing via fallback"}`);
+            } else {
+              return alert(data.error || "Failed to start audio");
+            }
+          }
           await refreshFromBackend();
           render();
           return;
         } catch (e) {}
       }
 
-      if (srvSel.value && vcSel.value) vcJoinSelected();
-      addLog("ACTION", `Playing YT Audio: ${url} | Loop: ${db.audio.loop ? "ON" : "OFF"}`);
+      addLog("ACTION", `Playing ${mode.toUpperCase()} Audio in VC (${vcInfo.vcName || "Selected VC"}) | Loop: ${db.audio.loop ? "ON" : "OFF"}`);
       render();
     }
 
     async function stopYouTube() {
       db.audio.playing = false;
+      updateYtEmbedPlayer("", false);
+      const player = document.getElementById("local-voice-player");
+      if (player) {
+        player.pause();
+        player.currentTime = 0;
+      }
       if (authToken) {
         try {
           await apiCall("/api/audio/control", "POST", { action: "stop" });
@@ -1021,7 +1165,7 @@
           return;
         } catch (e) {}
       }
-      addLog("WARN", "Stopped YT Audio playback.");
+      addLog("WARN", "Stopped audio playback.");
       render();
     }
 
