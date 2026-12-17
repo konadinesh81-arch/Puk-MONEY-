@@ -35,45 +35,6 @@ users = {
     }
 }
 sessions = {}
-
-SERVERS = [
-    {
-        "id": "111000111000111",
-        "name": "Team CTK HQ",
-        "voice_channels": [
-            {"id": "111001", "name": "General VC"},
-            {"id": "111002", "name": "BGMI Squad 1"},
-            {"id": "111003", "name": "BGMI Squad 2"},
-            {"id": "111004", "name": "Free Fire Lobby"},
-            {"id": "111005", "name": "Music Lounge"},
-            {"id": "111006", "name": "Chill & Talk"},
-            {"id": "111007", "name": "AFK Zone"},
-        ],
-    },
-    {
-        "id": "222000222000222",
-        "name": "Madhu Playz Community",
-        "voice_channels": [
-            {"id": "222001", "name": "Live Stream VC"},
-            {"id": "222002", "name": "Waiting Room"},
-            {"id": "222003", "name": "Team Voice 1"},
-            {"id": "222004", "name": "Team Voice 2"},
-            {"id": "222005", "name": "24/7 Music"},
-        ],
-    },
-]
-
-accounts = {}
-audio_state = {
-    "volume": 100,
-    "filters": {
-        "bass_boost": False,
-        "nightcore": False,
-        "distortion": False,
-        "mono": False,
-    },
-    "playing": False,
-}
 activity_logs = []
 
 def log_event(level, message):
@@ -85,28 +46,9 @@ def log_event(level, message):
     if len(activity_logs) > 200:
         activity_logs.pop()
 
-def get_current_user():
-    auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
-        return None
-    token = auth.split(" ", 1)[1].strip()
-    username = sessions.get(token)
-    return users.get(username) if username else None
-
-def require_auth(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        user = get_current_user()
-        if not user:
-            return jsonify({"error": "Unauthorized"}), 401
-        return fn(user, *args, **kwargs)
-    return wrapper
-
 @app.route("/")
 def serve_dashboard():
-    if os.path.exists("index.html"):
-        return send_from_directory(".", "index.html")
-    return send_from_directory(".", "discord-control-dashboard.html")
+    return send_from_directory(".", "index.html")
 
 @app.route("/api/tokens/verify", methods=["POST"])
 def verify_discord_token():
