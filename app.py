@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -99,8 +100,8 @@ def sanitize_account(acc: dict) -> dict:
 
 
 def build_ffmpeg_filter() -> str:
-    vol_gain = max(0.0, float(audio_state.get("volume", 100)) / 100.0)
-    filters = [f"volume={vol_gain:.2f}"]
+    # Volume gain is applied once via PCMVolumeTransformer to avoid double-gain clipping
+    filters = []
     fmap = audio_state.get("filters") or {}
     if fmap.get("bass_boost"):
         filters.append("bass=g=10:f=110:w=0.6")
@@ -109,7 +110,7 @@ def build_ffmpeg_filter() -> str:
     if fmap.get("distortion"):
         filters.append("acrusher=level_in=4:level_out=6:bits=8:mode=log:aa=1")
     if fmap.get("mono"):
-        filters.append("pan=mono|c0=0.5*c0+0.5*c1")
+        filters.append("aformat=channel_layouts=mono")
     return ",".join(filters)
 
 
@@ -145,12 +146,7 @@ def resolve_audio_input(state_snapshot: dict):
                 yt_url,
             ]
             try:
-                proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=35,
-                )
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
                 if proc.returncode == 0:
                     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
                     if lines:
@@ -163,7 +159,7 @@ def resolve_audio_input(state_snapshot: dict):
 
     if shutil.which("ffmpeg"):
         return yt_url, ""
-    return "", f"YT stream resolution failed ({last_err or 'yt-dlp unavailable'}). Upload a Voice/Audio file instead." 
+    return "", f"YT stream resolution failed ({last_err or 'yt-dlp unavailable'}). Upload a Voice/Audio file instead."
 
 
 def apply_gateway_presence(acc: dict):
@@ -321,7 +317,7 @@ def _play_on_voice_clients(stream_source: str, ff_filter: str, vol_pct: int):
     for acc, client, loop in active_workers:
         target_vc_id = str(acc.get("vc_id") or "")
 
-        async def _start_vc_stream(c=client, cid=target_vc_id, src=stream_source, af=ff_filter, v=vol_pct):
+        async def _start_vc_stream(c=client, cid=target_vc_id, src=stream_source, af=ff_filter, v=vol_pct, uname=acc.get("username")):
             for vc in list(getattr(c, "voice_clients", []) or []):
                 ch_id = str(getattr(getattr(vc, "channel", None), "id", "") or "")
                 if cid and ch_id and ch_id != cid:
@@ -333,15 +329,21 @@ def _play_on_voice_clients(stream_source: str, ff_filter: str, vol_pct: int):
                         vc.stop()
                 except Exception:
                     pass
+
+                def _after_play(err, u=uname):
+                    if err:
+                        with state_lock:
+                            log_event("ERROR", f"[{u}] ffmpeg/voice error: {err}")
+
                 try:
                     ffmpeg_opts = {
                         "before_options": "-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
                         "options": f"-vn -af {af}" if af else "-vn",
                     }
                     src_audio = discord.FFmpegPCMAudio(src, **ffmpeg_opts)
-                    gain = max(0.0, float(v) / 100.0)
+                    gain = max(0.0, min(20.0, float(v) / 100.0))
                     vol_audio = discord.PCMVolumeTransformer(src_audio, volume=gain)
-                    vc.play(vol_audio)
+                    vc.play(vol_audio, after=_after_play)
                     return True
                 except Exception as exc:
                     return f"vc.play failed: {exc}"
@@ -369,7 +371,6 @@ def run_audio_loop():
         with state_lock:
             is_playing = audio_state["playing"]
             snap = dict(audio_state)
-            should_loop = audio_state["loop"]
             ff_filter = build_ffmpeg_filter()
             vol_pct = int(audio_state.get("volume", 100))
 
@@ -393,7 +394,9 @@ def run_audio_loop():
             time.sleep(0.5)
             continue
 
-        # Keep loop alive while streaming to Discord voice clients
+        # Give ffmpeg/voice client a brief moment to begin producing frames
+        time.sleep(0.8)
+
         while not audio_stop_event.is_set():
             with state_lock:
                 if not audio_state["playing"]:
@@ -417,6 +420,7 @@ def run_audio_loop():
             time.sleep(0.5)
 
         with state_lock:
+            should_loop = bool(audio_state["loop"])
             if not should_loop or not audio_state["playing"]:
                 audio_state["playing"] = False
                 log_event("INFO", "VC audio playback finished.")
@@ -432,10 +436,7 @@ def ensure_audio_thread():
 def fetch_discord_guilds_rest(token: str):
     req = urllib.request.Request(
         "https://discord.com/api/v10/users/@me/guilds",
-        headers={
-            "Authorization": token,
-            "User-Agent": "Mozilla/5.0",
-        },
+        headers={"Authorization": token, "User-Agent": "Mozilla/5.0"},
         method="GET",
     )
     try:
@@ -457,10 +458,7 @@ def fetch_discord_guilds_rest(token: str):
 def verify_discord_token_remote(token: str):
     req = urllib.request.Request(
         "https://discord.com/api/v10/users/@me",
-        headers={
-            "Authorization": token,
-            "User-Agent": "Mozilla/5.0",
-        },
+        headers={"Authorization": token, "User-Agent": "Mozilla/5.0"},
         method="GET",
     )
     try:
@@ -552,36 +550,27 @@ def create_user():
     me = get_auth_user()
     if not me or me["role"] not in ("admin", "reseller"):
         return jsonify({"error": "Forbidden"}), 403
-
     data = request.get_json(force=True)
     u = (data.get("username") or "").strip()
     p = data.get("password") or ""
     role = "user" if me["role"] == "reseller" else (data.get("role") or "user")
     if role not in ("user", "reseller"):
         role = "user"
-    raw_lim = data.get("limit", 10)
     try:
-        lim = max(1, min(100, int(raw_lim)))
+        lim = max(1, min(100, int(data.get("limit", 10))))
     except Exception:
         lim = 10
-
     if not u or not p:
         return jsonify({"error": "Username and password required"}), 400
-
     with state_lock:
         if u in users:
             return jsonify({"error": "Username already exists"}), 400
         if me["role"] == "reseller":
-            used = sum(
-                x["limit"]
-                for x in users.values()
-                if x.get("created_by") == me["username"]
-            )
+            used = sum(x["limit"] for x in users.values() if x.get("created_by") == me["username"])
             avail = max(0, me["limit"] - used)
             if avail <= 0:
                 return jsonify({"error": "Reseller bot quota full"}), 400
             lim = min(lim, avail)
-
         users[u] = {
             "username": u,
             "password_hash": hash_pw(p),
@@ -600,13 +589,11 @@ def patch_user(target_user):
         return jsonify({"error": "Forbidden"}), 403
     if target_user == ADMIN_USER:
         return jsonify({"error": "Cannot modify main admin"}), 400
-
     data = request.get_json(force=True)
     try:
         new_lim = max(1, min(100, int(data.get("limit", 10))))
     except Exception:
         new_lim = 10
-
     with state_lock:
         target = users.get(target_user)
         if not target:
@@ -615,12 +602,9 @@ def patch_user(target_user):
             return jsonify({"error": "Forbidden"}), 403
         if me["role"] == "reseller":
             other_used = sum(
-                x["limit"]
-                for k, x in users.items()
-                if x.get("created_by") == me["username"] and k != target_user
+                x["limit"] for k, x in users.items() if x.get("created_by") == me["username"] and k != target_user
             )
             new_lim = min(new_lim, max(1, me["limit"] - other_used))
-
         target["limit"] = new_lim
         log_event("ACTION", f"Updated '{target_user}' limit to {new_lim}")
         return jsonify({"ok": True, "user": sanitize_user(target)})
@@ -633,16 +617,13 @@ def delete_user(target_user):
         return jsonify({"error": "Forbidden"}), 403
     if target_user == ADMIN_USER:
         return jsonify({"error": "Cannot delete main admin"}), 400
-
     with state_lock:
         target = users.get(target_user)
         if not target:
             return jsonify({"error": "User not found"}), 404
         if me["role"] == "reseller" and target.get("created_by") != me["username"]:
             return jsonify({"error": "Forbidden"}), 403
-
-        to_remove = [a["id"] for a in accounts if a.get("owner") == target_user]
-        for aid in to_remove:
+        for aid in [a["id"] for a in accounts if a.get("owner") == target_user]:
             stop_selfbot_worker(aid)
         accounts[:] = [a for a in accounts if a.get("owner") != target_user]
         del users[target_user]
@@ -667,7 +648,6 @@ def add_accounts():
     me = get_auth_user()
     if not me:
         return jsonify({"error": "Unauthorized"}), 401
-
     data = request.get_json(force=True)
     lines = [str(x).strip() for x in (data.get("raw_lines") or []) if str(x).strip()]
     if not lines:
@@ -675,7 +655,6 @@ def add_accounts():
 
     added = 0
     failed = 0
-
     for idx, line in enumerate(lines, start=1):
         if ":" in line:
             u_part, t_part = line.split(":", 1)
@@ -684,21 +663,17 @@ def add_accounts():
         else:
             uname = f"CTK_User_{idx}"
             tok = line.strip()
-
         if not tok:
             failed += 1
             continue
-
         valid, discord_name = verify_discord_token_remote(tok)
         if not valid:
             failed += 1
             with state_lock:
                 log_event("ERROR", f"Incorrect token for '{uname}' — login failed.")
             continue
-
         final_name = discord_name or uname
         masked = tok[:6] + "..." + tok[-4:] if len(tok) > 10 else "***"
-
         with state_lock:
             owned = sum(1 for a in accounts if a.get("owner") == me["username"])
             if owned >= me["limit"]:
@@ -706,7 +681,6 @@ def add_accounts():
                 break
             if any(a.get("raw") == tok and a.get("owner") == me["username"] for a in accounts):
                 continue
-
             rest_guilds = fetch_discord_guilds_rest(tok)
             if rest_guilds:
                 existing_ids = {s["id"] for s in servers_catalog}
@@ -714,7 +688,6 @@ def add_accounts():
                     if rg["id"] not in existing_ids:
                         servers_catalog.append(rg)
                         existing_ids.add(rg["id"])
-
             acc = {
                 "id": f"bot_{int(time.time()*1000)}_{secrets.token_hex(3)}",
                 "owner": me["username"],
@@ -740,7 +713,6 @@ def add_accounts():
             added += 1
             log_event("INFO", f"Added self-bot '{final_name}' ({me['username']}) with {len(rest_guilds)} real server(s)")
             start_selfbot_worker(acc)
-
     return jsonify({"ok": added > 0, "added": added, "failed": failed})
 
 
@@ -780,15 +752,13 @@ def vc_action():
     me = get_auth_user()
     if not me:
         return jsonify({"error": "Unauthorized"}), 401
-
     data = request.get_json(force=True)
     action = (data.get("action") or "").strip()
     target = (data.get("target") or "ALL").strip()
 
     with state_lock:
         matched = [
-            a
-            for a in accounts
+            a for a in accounts
             if (me["role"] == "admin" or a.get("owner") == me["username"])
             and (target == "ALL" or a["id"] == target)
         ]
@@ -809,7 +779,6 @@ def vc_action():
                 a["server_name"] = srv_name
                 a["vc_id"] = vc_id
                 a["vc_name"] = vc_name
-
                 worker = selfbot_clients.get(a["id"])
                 if worker and worker.get("client") and worker.get("loop"):
                     client = worker["client"]
@@ -821,23 +790,11 @@ def vc_action():
                         guild = client.get_guild(int(guild_id))
                         channel = guild.get_channel(int(channel_id)) if guild else client.get_channel(int(channel_id))
                         if channel is not None:
-                            try:
-                                if guild and getattr(guild, "me", None) and getattr(guild.me, "voice", None):
-                                    await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
-                                else:
-                                    await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
-                            except TypeError:
-                                await channel.connect(self_mute=m, self_deaf=d)
-                            except Exception:
-                                try:
-                                    if guild:
-                                        await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
-                                except Exception:
-                                    pass
+                            await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
 
                     try:
                         fut = asyncio.run_coroutine_threadsafe(_do_vc_connect(), loop)
-                        fut.result(timeout=6)
+                        fut.result(timeout=8)
                         joined_real += 1
                     except Exception as exc:
                         log_event("WARN", f"VC join issue on '{a['username']}': {exc}")
@@ -887,7 +844,6 @@ def vc_action():
             log_event("ACTION", f"Undeafened {len(matched)} account(s)")
         else:
             return jsonify({"error": "Invalid VC action"}), 400
-
     return jsonify({"ok": True})
 
 
@@ -896,10 +852,8 @@ def audio_upload():
     me = get_auth_user()
     if not me:
         return jsonify({"error": "Unauthorized"}), 401
-
     filename = ""
     raw_bytes = b""
-
     if request.files and "file" in request.files:
         fobj = request.files["file"]
         filename = os.path.basename(fobj.filename or "voice_audio.mp3")
@@ -912,21 +866,17 @@ def audio_upload():
             b64 = b64.split(",", 1)[1]
         if b64:
             raw_bytes = base64.b64decode(b64)
-
     if not raw_bytes:
         return jsonify({"error": "No audio file data received"}), 400
-
     safe_name = f"{int(time.time())}_{secrets.token_hex(3)}_{filename or 'voice.mp3'}"
     save_path = os.path.join(UPLOAD_DIR, safe_name)
     with open(save_path, "wb") as out:
         out.write(raw_bytes)
-
     with state_lock:
         audio_state["source_mode"] = "file"
         audio_state["audio_file_name"] = filename or safe_name
         audio_state["audio_file_path"] = save_path
         log_event("INFO", f"Uploaded voice/audio file: '{audio_state['audio_file_name']}'")
-
     return jsonify({"ok": True, "filename": audio_state["audio_file_name"], "audio": audio_state})
 
 
@@ -935,7 +885,6 @@ def audio_control():
     me = get_auth_user()
     if not me:
         return jsonify({"error": "Unauthorized"}), 401
-
     data = request.get_json(force=True)
     action = (data.get("action") or "update").strip()
 
@@ -961,12 +910,12 @@ def audio_control():
         if action == "play":
             mode = audio_state.get("source_mode") or "yt"
             if mode == "file":
-                if not audio_state.get("audio_file_name") and not audio_state.get("audio_file_path"):
+                if not audio_state.get("audio_file_path") or not os.path.isfile(audio_state["audio_file_path"]):
                     return jsonify({"error": "Upload a voice/audio file first"}), 400
             else:
                 if not audio_state["yt_url"]:
                     return jsonify({"error": "YouTube URL required"}), 400
-            audio_state["playing"] = True
+
             target = (data.get("target") or "ALL").strip()
             srv_id = str(data.get("server_id") or "").strip()
             srv_name = str(data.get("server_name") or "").strip()
@@ -982,18 +931,6 @@ def audio_control():
                         a["server_name"] = srv_name
                         a["vc_id"] = vc_id
                         a["vc_name"] = vc_name
-                    elif not a.get("vc_id") and servers_catalog:
-                        first_srv = servers_catalog[0]
-                        first_vcs = first_srv.get("voice_channels") or []
-                        a["server_id"] = first_srv.get("id")
-                        a["server_name"] = first_srv.get("name")
-                        if first_vcs:
-                            a["vc_id"] = first_vcs[0].get("id")
-                            a["vc_name"] = first_vcs[0].get("name")
-                        else:
-                            a["vc_id"] = "default_vc"
-                            a["vc_name"] = "General VC"
-
                     worker = selfbot_clients.get(a["id"])
                     if worker and worker.get("client") and worker.get("loop") and a.get("server_id") and a.get("vc_id"):
                         client = worker["client"]
@@ -1004,26 +941,24 @@ def audio_control():
                         d_val = bool(a.get("deafened", False))
 
                         async def _join_vc_for_audio(guild_id=gid_val, channel_id=cid_val, m=m_val, d=d_val):
-                            try:
-                                guild = client.get_guild(int(guild_id))
-                                channel = guild.get_channel(int(channel_id)) if guild else client.get_channel(int(channel_id))
-                                if channel is not None:
-                                    if guild and getattr(guild, "me", None) and getattr(guild.me, "voice", None):
-                                        await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
-                                    else:
-                                        await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
-                            except Exception:
-                                try:
-                                    if guild:
-                                        await guild.change_voice_state(channel=channel, self_mute=m, self_deaf=d)
-                                except Exception:
-                                    pass
+                            guild = client.get_guild(int(guild_id))
+                            channel = guild.get_channel(int(channel_id)) if guild else client.get_channel(int(channel_id))
+                            if channel is not None:
+                                existing = next(
+                                    (vc for vc in getattr(client, "voice_clients", []) if getattr(vc, "channel", None) and vc.channel.id == channel.id),
+                                    None,
+                                )
+                                if existing and existing.is_connected():
+                                    return
+                                await channel.connect(self_mute=m, self_deaf=d, reconnect=True)
 
                         try:
                             fut = asyncio.run_coroutine_threadsafe(_join_vc_for_audio(), loop)
-                            fut.result(timeout=6)
-                        except Exception:
-                            pass
+                            fut.result(timeout=8)
+                        except Exception as exc:
+                            log_event("WARN", f"[{a.get('username')}] VC join before audio failed: {exc}")
+
+            audio_state["playing"] = True
             ensure_audio_thread()
             src_label = audio_state["audio_file_name"] if mode == "file" else audio_state["yt_url"]
             log_event(
@@ -1059,7 +994,6 @@ def status_update():
     me = get_auth_user()
     if not me:
         return jsonify({"error": "Unauthorized"}), 401
-
     data = request.get_json(force=True)
     target = (data.get("target") or "ALL").strip()
     presence = data.get("presence")
@@ -1070,8 +1004,7 @@ def status_update():
 
     with state_lock:
         matched = [
-            a
-            for a in accounts
+            a for a in accounts
             if (me["role"] == "admin" or a.get("owner") == me["username"])
             and (target == "ALL" or a["id"] == target)
         ]
@@ -1088,10 +1021,8 @@ def status_update():
                     a["custom_emoji"] = str(data.get("custom_emoji") or "").strip()
                 if has_status:
                     a["custom_status"] = str(data.get("custom_status") or "").strip()
-
             if presence in ("online", "dnd", "invisible", "idle") or has_emoji or has_status or clear_status:
                 apply_gateway_presence(a)
-
         if presence in ("online", "dnd", "invisible", "idle"):
             log_event("ACTION", f"Set presence '{presence.upper()}' for {len(matched)} account(s).")
         if clear_status:
@@ -1102,7 +1033,6 @@ def status_update():
             log_event("ACTION", f"Set custom status '{txt}' for {len(matched)} account(s).")
         if isinstance(stay_247, bool):
             log_event("ACTION", f"24/7 VC Lock turned {'ON' if stay_247 else 'OFF'} for {len(matched)} account(s).")
-
     return jsonify({"ok": True})
 
 
@@ -1114,8 +1044,6 @@ def clear_logs():
     with state_lock:
         activity_logs.clear()
     return jsonify({"ok": True})
-
-
 
 
 @app.route("/api/variables", methods=["POST"])
@@ -1149,4 +1077,3 @@ if __name__ == "__main__":
     ensure_audio_thread()
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=False)
-```[cite: 10, 11]
