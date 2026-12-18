@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import secrets
 import shutil
@@ -15,13 +16,20 @@ from werkzeug.utils import secure_filename
 app = Flask(__name__, static_folder="static")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+DATA_DIR = os.path.join(BASE_DIR, "data")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(DATA_DIR, exist_ok=True)
 
-DASH_USER = os.getenv("DASHBOARD_USER", "HUKUM")
-DASH_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
+USERS_FILE = os.path.join(DATA_DIR, "users.json")
+ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
+VARS_FILE = os.path.join(DATA_DIR, "variables.json")
+
+DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "HUKUM")
+DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143)
 
 LOCK = threading.Lock()
 SESSIONS: Dict[str, dict] = {}
+USERS: Dict[str, dict] = {}
 ACCOUNTS: List[dict] = []
 VARIABLES: Dict[str, str] = {}
 LOGS: List[dict] = []
@@ -63,6 +71,40 @@ def mask_token(tok: str) -> str:
     return f"{tok[:4]}...{tok[-4:]}"
 
 
+def load_json_file(path: str, default):
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save_json_file(path: str, data):
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def init_persistence():
+    global USERS, ACCOUNTS, VARIABLES
+    loaded_users = load_json_file(USERS_FILE, {})
+    if not loaded_users:
+        loaded_users = {
+            DEFAULT_ADMIN_USER: {
+                "username": DEFAULT_ADMIN_USER,
+                "password": DEFAULT_ADMIN_PASS,
+                "role": "admin",
+            }
+        }
+        save_json_file(USERS_FILE, loaded_users)
+    USERS = loaded_users
+    ACCOUNTS = load_json_file(ACCOUNTS_FILE, [])
+    VARIABLES = load_json_file(VARS_FILE, {})
+
+
 def get_auth_user():
     auth = request.headers.get("Authorization", "")
     token = auth.replace("Bearer ", "", 1).strip()
@@ -89,23 +131,26 @@ def build_ffmpeg_options(volume: int, filters: dict) -> str:
 
 
 def extract_yt_audio_url(url: str) -> Optional[str]:
+    cookie_file = os.getenv("YTDL_COOKIE_FILE", "")
+    base_opts = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "default_search": "auto",
+        "source_address": "0.0.0.0",
+    }
+    if cookie_file and os.path.exists(cookie_file):
+        base_opts["cookiefile"] = cookie_file
+
     ydl_candidates = [
         {
+            **base_opts,
             "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-            "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "default_search": "auto",
-            "source_address": "0.0.0.0",
             "extractor_args": {"youtube": {"player_client": ["android", "web_safari", "web"]}},
         },
         {
+            **base_opts,
             "format": "bestaudio/best",
-            "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "default_search": "auto",
-            "source_address": "0.0.0.0",
         },
     ]
     last_err = None
@@ -157,11 +202,11 @@ class SelfBotWorker:
         @self.client.event
         async def on_ready():
             self._ready = True
-            self._update_account_meta(
-                username=str(self.client.user),
-                connected=True,
-            )
+            self._update_account_meta(username=str(self.client.user), connected=True)
             add_log("ACTION", f"[{self.label}] Logged in as {self.client.user}")
+            if self.stay_247 and self.target_vc_id:
+                await asyncio.sleep(1.0)
+                await self.join_vc(self.target_guild_id, self.target_vc_id)
             if not self._watchdog_started:
                 self._watchdog_started = True
                 self.loop.create_task(self._vc_watchdog())
@@ -199,6 +244,7 @@ class SelfBotWorker:
                 if acc["id"] == self.acc_id:
                     acc.update(kwargs)
                     break
+            save_json_file(ACCOUNTS_FILE, ACCOUNTS)
 
     def get_servers(self) -> List[dict]:
         if not self._ready:
@@ -235,7 +281,7 @@ class SelfBotWorker:
                             await self.play_audio(sm, yu, fp, vol, flt)
             except Exception as exc:
                 add_log("WARN", f"[{self.label}] Watchdog rejoin error: {exc}")
-            await asyncio.sleep(5)
+            await asyncio.sleep(6)
 
     async def join_vc(self, guild_id: Optional[int], vc_id: int):
         channel = self.client.get_channel(vc_id)
@@ -260,12 +306,15 @@ class SelfBotWorker:
                 self_mute=self.self_mute,
                 self_deaf=self.self_deaf,
             )
+        await asyncio.sleep(0.8)
         self._update_account_meta(
             connected=True,
             server_id=str(channel.guild.id),
             server_name=channel.guild.name,
             vc_id=str(channel.id),
             vc_name=channel.name,
+            target_guild_id=self.target_guild_id,
+            target_vc_id=self.target_vc_id,
         )
         add_log("ACTION", f"[{self.label}] Joined VC: {channel.guild.name} / {channel.name}")
 
@@ -274,7 +323,7 @@ class SelfBotWorker:
         vc = self._get_voice_client()
         if vc:
             await vc.disconnect(force=True)
-        self._update_account_meta(vc_id="", vc_name="")
+        self._update_account_meta(vc_id="", vc_name="", target_vc_id=None)
         add_log("ACTION", f"[{self.label}] Left VC.")
 
     async def set_voice_flags(self, mute: Optional[bool] = None, deaf: Optional[bool] = None):
@@ -404,9 +453,35 @@ def collect_servers() -> List[dict]:
     return list(seen.values())
 
 
+def restore_saved_workers():
+    with LOCK:
+        snapshot = [dict(a) for a in ACCOUNTS]
+    for acc in snapshot:
+        tok = acc.get("token")
+        if not tok:
+            continue
+        worker = SelfBotWorker(acc["id"], acc.get("username", "Account"), tok)
+        worker.stay_247 = bool(acc.get("stay_247", False))
+        worker.presence = acc.get("presence", "online")
+        worker.custom_emoji = acc.get("custom_emoji", "")
+        worker.custom_status = acc.get("custom_status", "")
+        if acc.get("target_guild_id"):
+            worker.target_guild_id = int(acc["target_guild_id"])
+        if acc.get("target_vc_id"):
+            worker.target_vc_id = int(acc["target_vc_id"])
+        worker.start()
+
+
 @app.route("/")
+@app.route("/index.html")
 def index():
-    return send_from_directory("static", "index.html")
+    static_index = os.path.join(BASE_DIR, "static", "index.html")
+    if os.path.exists(static_index):
+        return send_from_directory("static", "index.html")
+    root_index = os.path.join(BASE_DIR, "index.html")
+    if os.path.exists(root_index):
+        return send_from_directory(BASE_DIR, "index.html")
+    return "index.html not found", 404
 
 
 @app.route("/health")
@@ -419,30 +494,89 @@ def login():
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
-    if not secrets.compare_digest(username, DASH_USER) or not secrets.compare_digest(password, DASH_PASS):
+    with LOCK:
+        user = USERS.get(username)
+    if not user or not secrets.compare_digest(password, user.get("password", "")):
         return jsonify({"error": "Invalid credentials"}), 401
     token = secrets.token_hex(24)
+    role = user.get("role", "operator")
     with LOCK:
-        SESSIONS[token] = {"username": username, "role": "operator", "created": time.time()}
-    add_log("ACTION", f"Operator '{username}' logged in.")
-    return jsonify({"token": token, "username": username, "role": "operator"})
+        SESSIONS[token] = {"username": username, "role": role, "created": time.time()}
+    add_log("ACTION", f"Operator '{username}' ({role}) logged in.")
+    return jsonify({"token": token, "username": username, "role": role})
+
+
+@app.route("/api/users", methods=["GET"])
+def list_users():
+    auth = get_auth_user()
+    if not auth:
+        return jsonify({"error": "Unauthorized"}), 401
+    if auth.get("role") != "admin":
+        return jsonify({"error": "Admin access required"}), 403
+    with LOCK:
+        out = [{"username": u["username"], "role": u["role"]} for u in USERS.values()]
+    return jsonify({"users": out})
+
+
+@app.route("/api/users", methods=["POST"])
+def create_user():
+    auth = get_auth_user()
+    if not auth:
+        return jsonify({"error": "Unauthorized"}), 401
+    if auth.get("role") != "admin":
+        return jsonify({"error": "Admin access required"}), 403
+    data = request.get_json(silent=True) or {}
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
+    role = (data.get("role") or "operator").strip().lower()
+    if role not in ("admin", "operator"):
+        role = "operator"
+    if not username or len(password) < 4:
+        return jsonify({"error": "Username and password (min 4 chars) required"}), 400
+    with LOCK:
+        if username in USERS:
+            return jsonify({"error": "User already exists"}), 409
+        USERS[username] = {"username": username, "password": password, "role": role}
+        save_json_file(USERS_FILE, USERS)
+    add_log("ACTION", f"Admin '{auth['username']}' created user '{username}' ({role}).")
+    return jsonify({"ok": True, "username": username, "role": role})
+
+
+@app.route("/api/users/<username>", methods=["DELETE"])
+def delete_user(username):
+    auth = get_auth_user()
+    if not auth:
+        return jsonify({"error": "Unauthorized"}), 401
+    if auth.get("role") != "admin":
+        return jsonify({"error": "Admin access required"}), 403
+    if username == auth.get("username"):
+        return jsonify({"error": "Cannot delete your own active admin account"}), 400
+    with LOCK:
+        if username not in USERS:
+            return jsonify({"error": "User not found"}), 404
+        USERS.pop(username)
+        save_json_file(USERS_FILE, USERS)
+    add_log("WARN", f"Admin '{auth['username']}' deleted user '{username}'.")
+    return jsonify({"ok": True})
 
 
 @app.route("/api/state")
 def get_state():
-    if not get_auth_user():
+    auth = get_auth_user()
+    if not auth:
         return jsonify({"error": "Unauthorized"}), 401
     with LOCK:
         audio_safe = {k: v for k, v in AUDIO_STATE.items() if k != "audio_file_path"}
         logs_copy = list(LOGS[-100:])
         vars_copy = dict(VARIABLES)
-        accs_copy = [dict(a) for a in ACCOUNTS]
+        accs_copy = [{k: v for k, v in a.items() if k != "token"} for a in ACCOUNTS]
     return jsonify({
         "servers": collect_servers(),
         "accounts": accs_copy,
         "audio": audio_safe,
         "variables": vars_copy,
         "logs": logs_copy,
+        "role": auth.get("role", "operator"),
     })
 
 
@@ -466,21 +600,26 @@ def add_accounts():
         if not tok:
             continue
         acc_id = secrets.token_hex(6)
+        entry = {
+            "id": acc_id,
+            "username": label,
+            "token": tok,
+            "masked": mask_token(tok),
+            "connected": False,
+            "server_id": "",
+            "server_name": "",
+            "vc_id": "",
+            "vc_name": "",
+            "presence": "online",
+            "custom_emoji": "",
+            "custom_status": "",
+            "stay_247": False,
+            "target_guild_id": None,
+            "target_vc_id": None,
+        }
         with LOCK:
-            ACCOUNTS.append({
-                "id": acc_id,
-                "username": label,
-                "masked": mask_token(tok),
-                "connected": False,
-                "server_id": "",
-                "server_name": "",
-                "vc_id": "",
-                "vc_name": "",
-                "presence": "online",
-                "custom_emoji": "",
-                "custom_status": "",
-                "stay_247": False,
-            })
+            ACCOUNTS.append(entry)
+            save_json_file(ACCOUNTS_FILE, ACCOUNTS)
         worker = SelfBotWorker(acc_id, label, tok)
         worker.start()
         added += 1
@@ -498,6 +637,7 @@ def delete_account(acc_id):
         asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
     with LOCK:
         ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] != acc_id]
+        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
     add_log("WARN", f"Removed account {acc_id}.")
     return jsonify({"ok": True})
 
@@ -513,6 +653,7 @@ def clear_accounts():
     BOT_LOOPS.clear()
     with LOCK:
         ACCOUNTS.clear()
+        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
     add_log("WARN", "Cleared all accounts.")
     return jsonify({"ok": True})
 
@@ -635,6 +776,7 @@ def save_var():
         return jsonify({"error": "Key required"}), 400
     with LOCK:
         VARIABLES[key] = data.get("value", "")
+        save_json_file(VARS_FILE, VARIABLES)
     add_log("INFO", f"Saved variable '{key}'.")
     return jsonify({"ok": True})
 
@@ -645,6 +787,7 @@ def delete_var(key):
         return jsonify({"error": "Unauthorized"}), 401
     with LOCK:
         VARIABLES.pop(key, None)
+        save_json_file(VARS_FILE, VARIABLES)
     add_log("WARN", f"Deleted variable '{key}'.")
     return jsonify({"ok": True})
 
@@ -657,6 +800,9 @@ def clear_logs():
         LOGS.clear()
     return jsonify({"ok": True})
 
+
+init_persistence()
+restore_saved_workers()
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "5000"))
