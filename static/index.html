@@ -79,7 +79,7 @@
   <div class="box">
     <div id="loginView" class="card" style="max-width:420px;margin:70px auto;">
       <h1>HUKUM DASHBOARD</h1>
-      <p class="muted">Sign in to manage workers, VC audio, and accounts.</p>
+      <p class="muted">Sign in to manage workers, VC audio, and operators.</p>
       <div class="row" style="flex-direction:column;align-items:stretch;">
         <input id="loginUser" placeholder="Username" />
         <input id="loginPass" type="password" placeholder="Password" />
@@ -100,7 +100,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="accounts" onclick="switchTab('accounts')">Accounts & VC</button>
         <button class="tab" data-tab="audio" onclick="switchTab('audio')">Audio</button>
-        <button class="tab" data-tab="users" id="usersTabBtn" onclick="switchTab('users')">Account Manager</button>
+        <button class="tab" data-tab="users" id="usersTabBtn" onclick="switchTab('users')">Admin Users</button>
         <button class="tab" data-tab="vars" onclick="switchTab('vars')">Variables & Logs</button>
       </div>
 
@@ -191,13 +191,13 @@
 
       <div id="tab-users" class="hidden">
         <div class="card">
-          <h3>Create Account (Reseller / User Only)</h3>
+          <h3>Create Dashboard Account (Admin Only)</h3>
           <div class="row" style="margin-bottom:12px;">
             <input id="newUsername" placeholder="New username" />
             <input id="newPassword" type="password" placeholder="Password (min 4 chars)" />
             <select id="newRole">
-              <option value="reseller">reseller</option>
-              <option value="user">user</option>
+              <option value="operator">operator</option>
+              <option value="admin">admin</option>
             </select>
             <button onclick="createUser()">Create Account</button>
           </div>
