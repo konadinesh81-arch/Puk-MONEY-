@@ -4,5 +4,3 @@ gunicorn
 PyNaCl
 yt-dlp
 discord.py-self
-
-
