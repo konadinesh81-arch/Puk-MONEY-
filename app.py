@@ -24,7 +24,7 @@ USERS_FILE = os.path.join(DATA_DIR, "users.json")
 ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
 VARS_FILE = os.path.join(DATA_DIR, "variables.json")
 
-DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "admin")
+DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "HUKUM")
 DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
 CREATABLE_ROLES = ("reseller", "user")
 
