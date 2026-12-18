@@ -24,9 +24,8 @@ USERS_FILE = os.path.join(DATA_DIR, "users.json")
 ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
 VARS_FILE = os.path.join(DATA_DIR, "variables.json")
 
-DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "HUKUM")
+DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "admin")
 DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
-
 
 LOCK = threading.Lock()
 SESSIONS: Dict[str, dict] = {}
@@ -180,6 +179,19 @@ def map_presence(p: str) -> discord.Status:
     }.get((p or "online").lower(), discord.Status.online)
 
 
+def build_custom_activity(emoji: str, text: str) -> Optional[discord.CustomActivity]:
+    emoji = (emoji or "").strip()
+    text = (text or "").strip()
+    if not emoji and not text:
+        return None
+    partial = discord.PartialEmoji(name=emoji) if emoji else None
+    try:
+        return discord.CustomActivity(name=text or " ", emoji=partial)
+    except Exception:
+        label = f"{emoji} {text}".strip() if emoji else text
+        return discord.CustomActivity(name=label or " ")
+
+
 class SelfBotWorker:
     def __init__(self, acc_id: str, label: str, token: str):
         self.acc_id = acc_id
@@ -205,6 +217,13 @@ class SelfBotWorker:
             self._ready = True
             self._update_account_meta(username=str(self.client.user), connected=True)
             add_log("ACTION", f"[{self.label}] Logged in as {self.client.user}")
+            if self.presence != "online" or self.custom_status or self.custom_emoji:
+                try:
+                    await self.update_presence(
+                        self.presence, self.custom_emoji, self.custom_status, clear_status=False
+                    )
+                except Exception:
+                    pass
             if self.stay_247 and self.target_vc_id:
                 await asyncio.sleep(1.0)
                 await self.join_vc(self.target_guild_id, self.target_vc_id)
@@ -342,25 +361,42 @@ class SelfBotWorker:
             add_log("INFO", f"[{self.label}] Voice state updated (mute={self.self_mute}, deaf={self.self_deaf}).")
 
     async def update_presence(self, presence: str, emoji: str, text: str, clear_status: bool = False):
-        self.presence = presence
+        if not self._ready:
+            add_log("WARN", f"[{self.label}] Worker not ready yet; status queued.")
+            self.presence = (presence or "online").lower()
+            if clear_status:
+                self.custom_emoji = ""
+                self.custom_status = ""
+            else:
+                self.custom_emoji = (emoji or "").strip()
+                self.custom_status = (text or "").strip()
+            self._update_account_meta(
+                presence=self.presence,
+                custom_emoji=self.custom_emoji,
+                custom_status=self.custom_status,
+            )
+            return
+
+        self.presence = (presence or "online").lower()
         if clear_status:
             self.custom_emoji = ""
             self.custom_status = ""
             activity = None
         else:
-            self.custom_emoji = emoji
-            self.custom_status = text
-            if text or emoji:
-                activity = discord.CustomActivity(name=text or " ", emoji=emoji or None)
-            else:
-                activity = None
-        await self.client.change_presence(status=map_presence(presence), activity=activity)
-        self._update_account_meta(
-            presence=self.presence,
-            custom_emoji=self.custom_emoji,
-            custom_status=self.custom_status,
-        )
-        add_log("ACTION", f"[{self.label}] Presence updated to {self.presence}.")
+            self.custom_emoji = (emoji or "").strip()
+            self.custom_status = (text or "").strip()
+            activity = build_custom_activity(self.custom_emoji, self.custom_status)
+
+        try:
+            await self.client.change_presence(status=map_presence(self.presence), activity=activity)
+            self._update_account_meta(
+                presence=self.presence,
+                custom_emoji=self.custom_emoji,
+                custom_status=self.custom_status,
+            )
+            add_log("ACTION", f"[{self.label}] Presence updated to {self.presence}.")
+        except Exception as exc:
+            add_log("ERROR", f"[{self.label}] Status update failed: {exc}")
 
     async def play_audio(self, source_mode: str, yt_url: str, file_path: str, volume: int, filters: dict):
         async with self._play_lock:
