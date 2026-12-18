@@ -4,768 +4,488 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HUKUM DASHBOARD</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #040308;
-      --surface: rgba(15, 11, 28, 0.8);
-      --surface-2: rgba(24, 18, 46, 0.94);
-      --line: rgba(168, 85, 247, 0.22);
-      --line-hi: rgba(217, 70, 239, 0.68);
-      --text: #f7f2ff;
-      --muted: #a596c7;
-      --purple: #9333ea;
-      --pink: #ec4899;
-      --cyan: #22d3ee;
+      --bg: #09080f;
+      --panel: #13111d;
+      --panel-2: #1a1728;
+      --border: #2c2642;
+      --text: #f3f0ff;
+      --muted: #9a92b8;
+      --accent: #9b5cff;
+      --accent-2: #c084fc;
+      --danger: #ef4444;
       --ok: #22c55e;
-      --idle: #f59e0b;
-      --dnd: #ef4444;
-      --inv: #64748b;
-      --r: 20px;
     }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
+    * { box-sizing: border-box; }
     body {
-      min-height: 100vh;
-      font-family: "Space Grotesk", system-ui, sans-serif;
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
       color: var(--text);
-      background:
-        radial-gradient(960px 540px at 8% -6%, rgba(147, 51, 234, 0.28), transparent 58%),
-        radial-gradient(820px 500px at 94% 2%, rgba(236, 72, 153, 0.19), transparent 56%),
-        radial-gradient(700px 440px at 50% 100%, rgba(34, 211, 238, 0.09), transparent 62%),
-        var(--bg);
-      padding: 20px;
-      position: relative;
-      overflow-x: hidden;
     }
-
-    body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      background-image:
-        linear-gradient(rgba(168, 85, 247, 0.04) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(168, 85, 247, 0.04) 1px, transparent 1px);
-      background-size: 34px 34px;
-      mask-image: radial-gradient(ellipse at center, #000 35%, transparent 86%);
+    .box {
+      max-width: 1080px;
+      margin: 24px auto;
+      padding: 0 16px;
     }
-
-    .shell {
-      max-width: 1260px;
-      margin: 0 auto;
-      display: grid;
-      gap: 18px;
-      position: relative;
-      z-index: 1;
-    }
-
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      padding: 16px 22px;
-      border-radius: var(--r);
-      background: linear-gradient(125deg, rgba(22, 16, 44, 0.92), rgba(11, 8, 22, 0.94));
-      border: 1px solid var(--line);
-      backdrop-filter: blur(18px);
-      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    }
-
-    .brand { display: flex; align-items: center; gap: 14px; }
-    .logo {
-      width: 46px; height: 46px; border-radius: 14px;
-      display: grid; place-items: center;
-      font-family: "JetBrains Mono", monospace; font-weight: 700; font-size: 1rem;
-      color: #fff;
-      background: linear-gradient(135deg, var(--purple), var(--pink));
-      box-shadow: 0 0 28px rgba(217, 70, 239, 0.48);
-    }
-    .brand h1 { font-size: 1.14rem; letter-spacing: 0.6px; }
-    .brand p { font-size: 0.8rem; color: var(--muted); }
-
-    .controls-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-
-    .chip {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 7px 13px; border-radius: 999px;
-      font-family: "JetBrains Mono", monospace; font-size: 0.78rem;
-      background: rgba(147, 51, 234, 0.14);
-      border: 1px solid var(--line);
-    }
-    .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
-    .pulse.ok { background: var(--ok); box-shadow: 0 0 12px var(--ok); }
-    .pulse.err { background: var(--dnd); box-shadow: 0 0 12px var(--dnd); }
-
-    .bento-2 {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 18px;
-    }
-    @media (max-width: 920px) { .bento-2 { grid-template-columns: 1fr; } }
-
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--r);
-      padding: 20px;
-      display: grid;
-      gap: 15px;
-      backdrop-filter: blur(16px);
-      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.45);
-      transition: border-color 0.2s ease;
-    }
-    .panel:hover { border-color: rgba(217, 70, 239, 0.42); }
-
-    .panel-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding-bottom: 11px;
-      border-bottom: 1px solid rgba(168, 85, 247, 0.15);
-    }
-    .panel-title { font-size: 1rem; font-weight: 700; }
-
-    label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
-
-    input, select, textarea {
-      width: 100%;
-      padding: 11px 13px;
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
       border-radius: 12px;
-      border: 1px solid rgba(168, 85, 247, 0.26);
-      background: var(--surface-2);
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    h1, h2, h3 { margin: 0 0 10px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    input, select, textarea, button {
+      background: var(--panel-2);
       color: var(--text);
-      font-family: inherit;
-      font-size: 0.9rem;
-      outline: none;
-      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 14px;
     }
-    input:focus, select:focus, textarea:focus {
-      border-color: var(--line-hi);
-      box-shadow: 0 0 0 3px rgba(217, 70, 239, 0.16);
-    }
-
-    .row { display: flex; flex-wrap: wrap; gap: 9px; }
-    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-    .presence-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-    @media (max-width: 520px) { .presence-grid { grid-template-columns: repeat(2, 1fr); } }
-
+    textarea { width: 100%; min-height: 84px; resize: vertical; }
     button {
       cursor: pointer;
-      border: 1px solid transparent;
-      border-radius: 12px;
-      padding: 10px 14px;
-      font-family: inherit;
-      font-size: 0.85rem;
+      background: var(--accent);
+      border-color: var(--accent);
       font-weight: 600;
-      color: #fff;
-      background: var(--surface-2);
-      transition: transform 0.08s ease, filter 0.16s ease, border-color 0.16s ease;
     }
-    button:hover { filter: brightness(1.08); }
-    button:active { transform: scale(0.97); }
-
-    .grad { background: linear-gradient(135deg, var(--purple), var(--pink)); box-shadow: 0 8px 24px rgba(168, 85, 247, 0.34); }
-    .green { background: linear-gradient(135deg, #15803d, #22c55e); }
-    .red { background: linear-gradient(135deg, #b91c1c, #ef4444); }
-    .ghost { background: rgba(168, 85, 247, 0.11); border-color: var(--line); color: var(--text); }
-    .on { background: linear-gradient(135deg, #7e22ce, #db2777); border-color: var(--line-hi); }
-
-    /* Discord-inspired Status Card */
-    .status-preview {
-      border-radius: 16px;
-      background: linear-gradient(160deg, rgba(28, 23, 46, 0.96), rgba(13, 11, 22, 0.98));
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      padding: 14px;
-      display: grid;
-      gap: 12px;
+    button:hover { background: var(--accent-2); color: #09080f; }
+    button.secondary { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+    button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .tab.active { background: var(--accent-2); color: #09080f; }
+    .hidden { display: none; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+    .ok { background: rgba(34,197,94,.18); color: #4ade80; }
+    .err { background: rgba(239,68,68,.18); color: #f87171; }
+    .log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      max-height: 280px;
+      overflow: auto;
+      background: #07060c;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
     }
-    .preview-top { display: flex; align-items: center; gap: 12px; }
-    .avatar-wrap { position: relative; width: 48px; height: 48px; flex-shrink: 0; }
-    .avatar {
-      width: 48px; height: 48px; border-radius: 50%;
-      display: grid; place-items: center;
-      font-weight: 700; font-size: 1rem;
-      background: linear-gradient(135deg, #1f1a33, #3b1d5e);
-      border: 2px solid rgba(217, 70, 239, 0.5);
-    }
-    .s-dot {
-      position: absolute; right: -1px; bottom: -1px;
-      width: 15px; height: 15px; border-radius: 50%;
-      border: 3px solid #141122;
-      background: var(--ok);
-    }
-    .s-dot.idle { background: var(--idle); }
-    .s-dot.dnd { background: var(--dnd); }
-    .s-dot.invisible { background: var(--inv); }
-
-    .status-bar {
-      display: flex; align-items: center; gap: 10px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: rgba(6, 5, 11, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-    }
-    .emoji-btn {
-      width: 42px; height: 42px; padding: 0;
-      display: grid; place-items: center; font-size: 1.25rem;
-      border-radius: 10px; background: rgba(168, 85, 247, 0.16);
-      border: 1px solid var(--line);
-    }
-    .emoji-presets { display: flex; gap: 6px; flex-wrap: wrap; }
-    .ep { padding: 5px 9px; font-size: 0.9rem; border-radius: 9px; }
-
-    .meter { display: grid; gap: 7px; }
-    .meter-top { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); }
-    input[type="range"] { padding: 0; border: none; background: transparent; accent-color: var(--pink); }
-
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid rgba(168, 85, 247, 0.13); }
-    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.5px; }
-
-    .term {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.79rem;
-      background: #06050c;
-      border: 1px solid rgba(168, 85, 247, 0.22);
-      border-radius: 13px;
-      padding: 13px;
-      max-height: 250px;
-      overflow-y: auto;
-      display: grid; gap: 6px;
-    }
-    .line { display: flex; gap: 8px; line-height: 1.4; }
-    .ts { color: #736594; }
-    .L-INFO { color: var(--cyan); }
-    .L-ACTION { color: #4ade80; }
-    .L-WARN { color: #fbbf24; }
-    .L-ERROR { color: #f87171; }
-
-    .modal {
-      position: fixed; inset: 0; z-index: 60;
-      background: rgba(4, 3, 9, 0.86);
-      backdrop-filter: blur(10px);
-      display: grid; place-items: center; padding: 18px;
-    }
-    .modal-card {
-      width: 100%; max-width: 390px;
-      background: linear-gradient(160deg, rgba(24, 18, 46, 0.96), rgba(12, 10, 22, 0.98));
-      border: 1px solid var(--line-hi);
-      border-radius: 20px;
-      padding: 24px;
-      display: grid; gap: 15px;
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7);
-    }
-    .muted { color: var(--muted); font-size: 0.83rem; }
-    .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <div id="authModal" class="modal">
-    <form id="loginForm" class="modal-card" autocomplete="off">
-      <div>
-        <div class="chip" style="margin-bottom:10px;">SECURE ACCESS</div>
-        <h2 style="font-size:1.25rem;">Dashboard Sign In</h2>
-        <p class="muted">Enter your operator credentials to continue.</p>
+  <div class="box">
+    <div id="loginView" class="card" style="max-width:420px;margin:70px auto;">
+      <h1>HUKUM DASHBOARD</h1>
+      <p class="muted">Sign in to manage workers, VC audio, and operators.</p>
+      <div class="row" style="flex-direction:column;align-items:stretch;">
+        <input id="loginUser" placeholder="Username" />
+        <input id="loginPass" type="password" placeholder="Password" />
+        <button onclick="login()">Login</button>
+        <div id="loginMsg" class="muted"></div>
       </div>
-      <div>
-        <label for="loginUser">Username</label>
-        <input id="loginUser" type="text" placeholder="Username" required />
-      </div>
-      <div>
-        <label for="loginPass">Password</label>
-        <input id="loginPass" type="password" placeholder="Password" required />
-      </div>
-      <div id="loginErr" class="muted" style="color:#f87171;"></div>
-      <button type="submit" class="grad">Unlock Panel</button>
-    </form>
-  </div>
+    </div>
 
-  <div class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">HD</div>
+    <div id="appView" class="hidden">
+      <div class="card row" style="justify-content:space-between;">
         <div>
-          <h1>HUKUM DASHBOARD</h1>
-          <p id="userMeta">Session locked</p>
+          <h1 style="margin:0;">HUKUM DASHBOARD</h1>
+          <div id="whoAmI" class="muted"></div>
         </div>
+        <button class="secondary" onclick="logout()">Logout</button>
       </div>
-      <div class="controls-top">
-        <span class="chip"><span id="apiDot" class="pulse"></span><span id="apiStatus">Connecting</span></span>
-        <button id="refreshBtn" class="ghost" type="button">Sync</button>
-        <button id="logoutBtn" class="red" type="button">Logout</button>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="accounts" onclick="switchTab('accounts')">Accounts & VC</button>
+        <button class="tab" data-tab="audio" onclick="switchTab('audio')">Audio</button>
+        <button class="tab" data-tab="users" id="usersTabBtn" onclick="switchTab('users')">Admin Users</button>
+        <button class="tab" data-tab="vars" onclick="switchTab('vars')">Variables & Logs</button>
       </div>
-    </header>
 
-    <!-- Row 1: Bot Status Studio & Accounts -->
-    <div class="bento-2">
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Set Status & Presence</h2>
-          <span id="lockBadge" class="chip">24/7 Lock: OFF</span>
-        </div>
-
-        <div class="status-preview">
-          <div class="preview-top">
-            <div class="avatar-wrap">
-              <div class="avatar" id="previewAvatar">HK</div>
-              <span class="s-dot" id="previewDot"></span>
-            </div>
-            <div>
-              <div style="font-weight:700;" id="previewName">HUKUM</div>
-              <div class="muted" id="previewStatusLine">💀 HUKUM HERE</div>
+      <div id="tab-accounts">
+        <div class="grid">
+          <div class="card">
+            <h3>Add Self-Bot Accounts</h3>
+            <p class="muted">One per line: <code>Label:TOKEN</code> or <code>TOKEN</code></p>
+            <textarea id="rawAccounts" placeholder="Acc1:token_here"></textarea>
+            <div class="row" style="margin-top:8px;">
+              <button onclick="addAccounts()">Add Accounts</button>
+              <button class="danger" onclick="clearAccounts()">Clear All</button>
             </div>
           </div>
 
-          <div class="status-bar">
-            <input id="statusEmoji" class="emoji-btn" type="text" maxlength="8" value="💀" title="Emoji" />
-            <input id="statusText" type="text" placeholder="HUKUM HERE" value="HUKUM HERE" />
-            <button id="clearInputBtn" class="ghost" style="padding:8px 10px;" type="button" title="Clear input">×</button>
-          </div>
-
-          <div class="emoji-presets">
-            <button type="button" class="ghost ep" data-e="💀">💀</button>
-            <button type="button" class="ghost ep" data-e="⚡">⚡</button>
-            <button type="button" class="ghost ep" data-e="🎧">🎧</button>
-            <button type="button" class="ghost ep" data-e="🔥">🔥</button>
-            <button type="button" class="ghost ep" data-e="👑">👑</button>
-            <button type="button" class="ghost ep" data-e="🖤">🖤</button>
+          <div class="card">
+            <h3>VC & Presence Controls</h3>
+            <div class="row" style="margin-bottom:8px;">
+              <select id="targetAcc"><option value="ALL">ALL ACCOUNTS</option></select>
+              <select id="serverSelect" onchange="onServerChange()"><option value="">Select Server</option></select>
+              <select id="vcSelect"><option value="">Select VC</option></select>
+            </div>
+            <div class="row" style="margin-bottom:8px;">
+              <button onclick="vcAction('join')">Join VC</button>
+              <button class="secondary" onclick="vcAction('leave')">Leave</button>
+              <button class="secondary" onclick="vcAction('mute')">Mute</button>
+              <button class="secondary" onclick="vcAction('unmute')">Unmute</button>
+              <button class="secondary" onclick="vcAction('deafen')">Deafen</button>
+              <button class="secondary" onclick="vcAction('undeafen')">Undeafen</button>
+            </div>
+            <div class="row">
+              <select id="presenceSel">
+                <option value="online">online</option>
+                <option value="idle">idle</option>
+                <option value="dnd">dnd</option>
+                <option value="invisible">invisible</option>
+              </select>
+              <input id="statusEmoji" placeholder="Emoji" style="width:85px;" />
+              <input id="statusText" placeholder="Custom status" style="flex:1;" />
+              <label class="muted"><input type="checkbox" id="stay247" /> 24/7</label>
+              <button onclick="updateStatus(false)">Apply</button>
+              <button class="secondary" onclick="updateStatus(true)">Clear</button>
+            </div>
           </div>
         </div>
 
-        <div class="presence-grid">
-          <button type="button" class="on pres-btn" data-p="online">Online</button>
-          <button type="button" class="ghost pres-btn" data-p="idle">Idle</button>
-          <button type="button" class="ghost pres-btn" data-p="dnd">DND</button>
-          <button type="button" class="ghost pres-btn" data-p="invisible">Invisible</button>
+        <div class="card">
+          <h3>Connected Accounts</h3>
+          <table>
+            <thead>
+              <tr><th>Label</th><th>Token</th><th>Status</th><th>Server / VC</th><th>24/7</th><th>Action</th></tr>
+            </thead>
+            <tbody id="accountsTable"></tbody>
+          </table>
         </div>
+      </div>
 
-        <div class="seg">
-          <div>
-            <label for="clearAtSelect">Clear at</label>
-            <select id="clearAtSelect">
-              <option value="never">Don't clear</option>
-              <option value="1h">1 hour</option>
-              <option value="4h">4 hours</option>
-              <option value="24h">Today</option>
+      <div id="tab-audio" class="hidden">
+        <div class="card">
+          <h3>Audio Stream & Filters</h3>
+          <div class="row" style="margin-bottom:10px;">
+            <select id="sourceMode">
+              <option value="yt">YouTube</option>
+              <option value="file">Uploaded File</option>
             </select>
+            <input id="ytUrl" placeholder="YouTube URL" style="flex:1;min-width:240px;" />
+            <input type="file" id="audioFile" accept="audio/*" />
+            <button class="secondary" onclick="uploadAudio()">Upload</button>
           </div>
-          <div>
-            <label>24/7 VC Lock</label>
-            <button id="lock247Btn" class="ghost" style="width:100%;" type="button">Toggle 24/7 Lock</button>
+          <div class="row" style="margin-bottom:10px;">
+            <label class="muted">Volume: <span id="volVal">100</span>%</label>
+            <input type="range" id="volume" min="0" max="300" value="100" oninput="volVal.textContent=this.value" />
+            <label class="muted"><input type="checkbox" id="loopAudio" /> Loop</label>
+            <label class="muted"><input type="checkbox" id="fBass" /> Bass Boost</label>
+            <label class="muted"><input type="checkbox" id="fNight" /> Nightcore</label>
+            <label class="muted"><input type="checkbox" id="fDist" /> Distortion</label>
+            <label class="muted"><input type="checkbox" id="fMono" /> Mono</label>
           </div>
+          <div class="row">
+            <button onclick="audioControl('play')">Play in Selected VC</button>
+            <button class="danger" onclick="audioControl('stop')">Stop</button>
+            <button class="secondary" onclick="audioControl('update')">Save Settings</button>
+          </div>
+          <div id="audioInfo" class="muted" style="margin-top:8px;"></div>
         </div>
+      </div>
 
-        <div class="row">
-          <button id="saveStatusBtn" class="grad" style="flex:1;" type="button">Save Status</button>
-          <button id="deleteStatusBtn" class="red" type="button">Delete status</button>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Accounts</h2>
-          <span id="accCount" class="chip">0 active</span>
-        </div>
-        <div>
-          <label for="tokenLines">Account Tokens (one per line, optional label:token)</label>
-          <textarea id="tokenLines" rows="3" placeholder="label:token_value"></textarea>
-        </div>
-        <div class="row">
-          <button id="addTokensBtn" class="grad" type="button">+ Add Accounts</button>
-          <button id="clearTokensBtn" class="ghost" type="button">Clear Mine</button>
-        </div>
-        <div style="overflow-x:auto;">
+      <div id="tab-users" class="hidden">
+        <div class="card">
+          <h3>Create Dashboard Account (Admin Only)</h3>
+          <div class="row" style="margin-bottom:12px;">
+            <input id="newUsername" placeholder="New username" />
+            <input id="newPassword" type="password" placeholder="Password (min 4 chars)" />
+            <select id="newRole">
+              <option value="operator">operator</option>
+              <option value="admin">admin</option>
+            </select>
+            <button onclick="createUser()">Create Account</button>
+          </div>
+          <div id="userMsg" class="muted" style="margin-bottom:10px;"></div>
           <table>
-            <thead><tr><th>Account</th><th>Voice Channel</th><th>State</th><th></th></tr></thead>
-            <tbody id="accountsTable"><tr><td colspan="4" class="muted">No accounts loaded.</td></tr></tbody>
+            <thead><tr><th>Username</th><th>Role</th><th>Action</th></tr></thead>
+            <tbody id="usersTable"></tbody>
           </table>
         </div>
-      </section>
-    </div>
+      </div>
 
-    <!-- Row 2: VC Routing & Audio Streamer -->
-    <div class="bento-2">
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Server & Voice Routing</h2>
-        </div>
-        <div>
-          <label for="targetAccount">Target Account</label>
-          <select id="targetAccount"><option value="ALL">All Accounts</option></select>
-        </div>
-        <div>
-          <label for="serverSelect">Server</label>
-          <select id="serverSelect"><option value="">Choose server...</option></select>
-        </div>
-        <div>
-          <label for="vcSelect">Voice Channel</label>
-          <select id="vcSelect"><option value="">Choose channel...</option></select>
-        </div>
-        <div class="row">
-          <button id="joinVcBtn" class="green" type="button">Join VC</button>
-          <button id="leaveVcBtn" class="red" type="button">Leave VC</button>
-          <button id="muteBtn" class="ghost" type="button">Mute</button>
-          <button id="unmuteBtn" class="ghost" type="button">Unmute</button>
-          <button id="deafenBtn" class="ghost" type="button">Deafen</button>
-          <button id="undeafenBtn" class="ghost" type="button">Undeafen</button>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Audio Streamer</h2>
-          <span id="audioBadge" class="chip">Idle</span>
-        </div>
-        <div>
-          <label>Source Mode</label>
-          <div class="seg">
-            <button id="modeYtBtn" class="on" type="button">YouTube URL</button>
-            <button id="modeFileBtn" class="ghost" type="button">Audio File</button>
+      <div id="tab-vars" class="hidden">
+        <div class="grid">
+          <div class="card">
+            <h3>Variables</h3>
+            <div class="row" style="margin-bottom:8px;">
+              <input id="varKey" placeholder="KEY" />
+              <input id="varVal" placeholder="VALUE" />
+              <button onclick="saveVar()">Save</button>
+            </div>
+            <table>
+              <thead><tr><th>Key</th><th>Value</th><th>Action</th></tr></thead>
+              <tbody id="varsTable"></tbody>
+            </table>
+          </div>
+          <div class="card">
+            <div class="row" style="justify-content:space-between;">
+              <h3>Live Logs</h3>
+              <button class="secondary" onclick="clearLogs()">Clear Logs</button>
+            </div>
+            <div id="logsBox" class="log"></div>
           </div>
         </div>
-        <div id="ytBox">
-          <label for="ytUrlInput">YouTube Link</label>
-          <input id="ytUrlInput" type="text" placeholder="https://www.youtube.com/watch?v=..." />
-        </div>
-        <div id="fileBox" class="hidden">
-          <label for="audioFileInput">Upload File (.mp3, .wav, .ogg, .m4a)</label>
-          <input id="audioFileInput" type="file" accept="audio/*" />
-          <div id="uploadedFileLabel" class="muted" style="margin-top:6px;">No file uploaded.</div>
-        </div>
-        <div class="row">
-          <button id="loopBtn" class="ghost" type="button">Loop: OFF</button>
-          <button id="playAudioBtn" class="green" type="button">Join VC & Play</button>
-          <button id="stopAudioBtn" class="red" type="button">Stop</button>
-        </div>
-        <div class="meter">
-          <div class="meter-top"><span>Master Volume (100% for clean test)</span><strong id="volLabel">100%</strong></div>
-          <input id="volSlider" type="range" min="0" max="500" value="100" />
-        </div>
-        <div class="row">
-          <button class="ghost filter-btn" data-filter="bass_boost" type="button">Bass Boost</button>
-          <button class="ghost filter-btn" data-filter="nightcore" type="button">Nightcore</button>
-          <button class="ghost filter-btn" data-filter="distortion" type="button">Distortion</button>
-          <button class="ghost filter-btn" data-filter="mono" type="button">Mono</button>
-        </div>
-      </section>
-    </div>
-
-    <!-- Row 3: Custom Variables & Live Console -->
-    <div class="bento-2">
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Custom Variables</h2>
-        </div>
-        <div>
-          <label for="varKey">Variable Name</label>
-          <input id="varKey" type="text" placeholder="Variable name" />
-        </div>
-        <div>
-          <label for="varVal">Variable Value</label>
-          <input id="varVal" type="text" placeholder="Variable value" />
-        </div>
-        <button id="saveVarBtn" class="green" type="button">+ Save Variable</button>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead><tr><th>Key</th><th>Value</th><th></th></tr></thead>
-            <tbody id="varsTable"><tr><td colspan="3" class="muted">No variables saved.</td></tr></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Live Console</h2>
-          <button id="clearLogsBtn" class="ghost" type="button">Clear</button>
-        </div>
-        <div id="consoleBox" class="term">
-          <div class="line"><span class="ts">--:--:--</span><span class="L-INFO">Waiting for telemetry...</span></div>
-        </div>
-      </section>
+      </div>
     </div>
   </div>
 
   <script>
-    const state = {
-      token: localStorage.getItem("ctk_token") || "",
-      presence: "online",
-      stay247: false,
-      servers: [],
-      accounts: [],
-      audio: { source_mode: "yt", yt_url: "", audio_file_name: "", loop: false, playing: false, volume: 100, filters: {} },
-      variables: {},
-      logs: [],
-    };
-    const $ = (id) => document.getElementById(id);
+    let TOKEN = localStorage.getItem("hukum_token") || "";
+    let ROLE = localStorage.getItem("hukum_role") || "";
+    let SERVERS = [];
+    let pollTimer = null;
 
-    function setApi(ok, text) {
-      $("apiDot").className = "pulse " + (ok ? "ok" : "err");
-      $("apiStatus").textContent = text;
+    function headers(json = true) {
+      const h = { Authorization: `Bearer ${TOKEN}` };
+      if (json) h["Content-Type"] = "application/json";
+      return h;
     }
 
-    function updatePreview() {
-      const emoji = $("statusEmoji").value.trim();
-      const text = $("statusText").value.trim();
-      $("previewStatusLine").textContent = `${emoji} ${text}`.trim() || "No custom status";
-      $("previewDot").className = `s-dot ${state.presence}`;
-      document.querySelectorAll(".pres-btn").forEach((b) => {
-        b.className = b.dataset.p === state.presence ? "on pres-btn" : "ghost pres-btn";
+    async function login() {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: loginUser.value.trim(),
+          password: loginPass.value,
+        }),
       });
-      $("lockBadge").textContent = `24/7 Lock: ${state.stay247 ? "ON" : "OFF"}`;
-      $("lock247Btn").className = state.stay247 ? "on" : "ghost";
-    }
-
-    async function api(path, opts = {}) {
-      const headers = Object.assign({}, opts.headers || {});
-      if (state.token) headers["Authorization"] = "Bearer " + state.token;
-      if (!(opts.body instanceof FormData) && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-      const res = await fetch(path, Object.assign({}, opts, { headers }));
-      if (res.status === 401) {
-        state.token = "";
-        localStorage.removeItem("ctk_token");
-        $("authModal").classList.remove("hidden");
-      }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      return data;
-    }
-
-    const selectedServerObj = () => state.servers.find((s) => String(s.id) === String($("serverSelect").value));
-
-    function renderServers() {
-      const prevSrv = $("serverSelect").value;
-      const prevVc = $("vcSelect").value;
-      $("serverSelect").innerHTML = '<option value="">Choose server...</option>';
-      for (const s of state.servers) {
-        const o = document.createElement("option");
-        o.value = s.id; o.textContent = s.name;
-        $("serverSelect").appendChild(o);
-      }
-      if (prevSrv && state.servers.some((s) => String(s.id) === String(prevSrv))) $("serverSelect").value = prevSrv;
-      renderVoiceChannels(prevVc);
-    }
-
-    function renderVoiceChannels(preferred = "") {
-      const vcs = (selectedServerObj()?.voice_channels) || [];
-      $("vcSelect").innerHTML = '<option value="">Choose channel...</option>';
-      for (const vc of vcs) {
-        const o = document.createElement("option");
-        o.value = vc.id; o.textContent = vc.name;
-        $("vcSelect").appendChild(o);
-      }
-      if (preferred && vcs.some((v) => String(v.id) === String(preferred))) $("vcSelect").value = preferred;
-    }
-
-    function renderAccounts() {
-      const prev = $("targetAccount").value;
-      $("targetAccount").innerHTML = `<option value="ALL">All Accounts (${state.accounts.length})</option>`;
-      $("accCount").textContent = `${state.accounts.length} active`;
-      if (!state.accounts.length) {
-        $("accountsTable").innerHTML = '<tr><td colspan="4" class="muted">No accounts loaded.</td></tr>';
+      const data = await res.json();
+      if (!res.ok) {
+        loginMsg.textContent = data.error || "Login failed";
         return;
       }
-      $("accountsTable").innerHTML = state.accounts.map((a) => {
-        $("targetAccount").insertAdjacentHTML("beforeend", `<option value="${a.id}">${a.username} (${a.masked})</option>`);
-        return `<tr>
-          <td><strong>${a.username}</strong><br><span class="muted">${a.masked}</span></td>
-          <td>${a.vc_name ? `${a.server_name || ""} / ${a.vc_name}` : "Idle"}</td>
-          <td>${a.connected ? "Live" : "Offline"}</td>
-          <td><button class="red" style="padding:6px 10px;" onclick="deleteAccount('${a.id}')">Remove</button></td>
-        </tr>`;
-      }).join("");
-      if (prev) $("targetAccount").value = prev;
-
-      const first = state.accounts[0];
-      if (first) {
-        $("previewName").textContent = first.username;
-        $("previewAvatar").textContent = first.username.slice(0, 2).toUpperCase();
-        state.presence = first.presence || state.presence;
-        state.stay247 = Boolean(first.stay_247);
-      }
-      updatePreview();
+      TOKEN = data.token;
+      ROLE = data.role;
+      localStorage.setItem("hukum_token", TOKEN);
+      localStorage.setItem("hukum_role", ROLE);
+      loginMsg.textContent = "";
+      showApp();
     }
 
-    function renderVariables() {
-      const entries = Object.entries(state.variables || {});
-      $("varsTable").innerHTML = entries.length
-        ? entries.map(([k, v]) => `<tr><td><code>${k}</code></td><td>${v}</td><td><button class="ghost" style="padding:5px 9px;" onclick="deleteVar('${encodeURIComponent(k)}')">Delete</button></td></tr>`).join("")
-        : '<tr><td colspan="3" class="muted">No variables saved.</td></tr>';
+    function logout() {
+      TOKEN = ""; ROLE = "";
+      localStorage.removeItem("hukum_token");
+      localStorage.removeItem("hukum_role");
+      clearInterval(pollTimer);
+      appView.classList.add("hidden");
+      loginView.classList.remove("hidden");
     }
 
-    function renderAudio() {
-      const a = state.audio || {};
-      const isFile = a.source_mode === "file";
-      $("modeYtBtn").className = isFile ? "ghost" : "on";
-      $("modeFileBtn").className = isFile ? "on" : "ghost";
-      $("ytBox").classList.toggle("hidden", isFile);
-      $("fileBox").classList.toggle("hidden", !isFile);
-      if (document.activeElement !== $("ytUrlInput") && a.yt_url) $("ytUrlInput").value = a.yt_url;
-      $("uploadedFileLabel").textContent = a.audio_file_name ? `Uploaded: ${a.audio_file_name}` : "No file uploaded.";
-      $("loopBtn").textContent = `Loop: ${a.loop ? "ON" : "OFF"}`;
-      $("loopBtn").className = a.loop ? "on" : "ghost";
-      const vol = Number(a.volume ?? 100);
-      if (document.activeElement !== $("volSlider")) $("volSlider").value = Math.min(500, vol);
-      $("volLabel").textContent = `${vol}%`;
-      $("audioBadge").textContent = a.playing ? "Playing" : "Idle";
-      document.querySelectorAll(".filter-btn").forEach((btn) => {
-        btn.className = a.filters?.[btn.dataset.filter] ? "on filter-btn" : "ghost filter-btn";
+    function switchTab(name) {
+      document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+      ["accounts", "audio", "users", "vars"].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== name);
       });
+      if (name === "users" && ROLE === "admin") loadUsers();
     }
 
-    function renderLogs() {
-      $("consoleBox").innerHTML = (state.logs || []).length
-        ? state.logs.map((l) => `<div class="line"><span class="ts">[${l.timestamp}]</span><span class="L-${l.level}">${l.level}</span><span>${l.message}</span></div>`).join("")
-        : '<div class="line"><span class="ts">--:--:--</span><span class="muted">No logs yet.</span></div>';
+    async function showApp() {
+      loginView.classList.add("hidden");
+      appView.classList.remove("hidden");
+      usersTabBtn.classList.toggle("hidden", ROLE !== "admin");
+      await refreshState();
+      if (ROLE === "admin") await loadUsers();
+      clearInterval(pollTimer);
+      pollTimer = setInterval(refreshState, 4000);
     }
 
-    async function syncState() {
-      if (!state.token) return;
-      try {
-        const d = await api("/api/state");
-        state.servers = d.servers || [];
-        state.accounts = d.accounts || [];
-        state.audio = d.audio || state.audio;
-        state.variables = d.variables || {};
-        state.logs = d.logs || [];
-        setApi(true, "Online");
-        renderServers(); renderAccounts(); renderVariables(); renderAudio(); renderLogs();
-      } catch {
-        setApi(false, "Offline");
-      }
+    async function refreshState() {
+      const res = await fetch("/api/state", { headers: headers(false) });
+      if (res.status === 401) return logout();
+      const data = await res.json();
+      ROLE = data.role || ROLE;
+      usersTabBtn.classList.toggle("hidden", ROLE !== "admin");
+      whoAmI.textContent = `Role: ${ROLE} | Accounts: ${data.accounts.length}`;
+
+      SERVERS = data.servers || [];
+      const prevServer = serverSelect.value;
+      serverSelect.innerHTML = `<option value="">Select Server</option>` + SERVERS.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+      if (prevServer) serverSelect.value = prevServer;
+      onServerChange();
+
+      const prevTarget = targetAcc.value;
+      targetAcc.innerHTML = `<option value="ALL">ALL ACCOUNTS</option>` + data.accounts.map(a => `<option value="${a.id}">${a.username}</option>`).join("");
+      if (prevTarget) targetAcc.value = prevTarget;
+
+      accountsTable.innerHTML = data.accounts.map(a => `
+        <tr>
+          <td>${a.username}</td>
+          <td><code>${a.masked}</code></td>
+          <td><span class="badge ${a.connected ? "ok" : "err"}">${a.connected ? "ONLINE" : "OFFLINE"}</span></td>
+          <td>${a.server_name ? `${a.server_name} / ${a.vc_name || "-"}` : "-"}</td>
+          <td>${a.stay_247 ? "ON" : "OFF"}</td>
+          <td><button class="danger" onclick="deleteAccount('${a.id}')">Remove</button></td>
+        </tr>
+      `).join("");
+
+      const au = data.audio || {};
+      audioInfo.textContent = `Mode: ${au.source_mode} | Playing: ${au.playing} | File: ${au.audio_file_name || "none"}`;
+
+      varsTable.innerHTML = Object.entries(data.variables || {}).map(([k, v]) => `
+        <tr><td>${k}</td><td>${v}</td><td><button class="secondary" onclick="deleteVar('${k}')">Del</button></td></tr>
+      `).join("");
+
+      logsBox.innerHTML = (data.logs || []).map(l => `<div>[${l.timestamp}] <b>${l.level}</b> ${l.message}</div>`).join("");
     }
 
-    async function deleteAccount(id) { await api(`/api/accounts/${id}`, { method: "DELETE" }); await syncState(); }
-    async function deleteVar(k) { await api(`/api/variables/${k}`, { method: "DELETE" }); await syncState(); }
+    function onServerChange() {
+      const s = SERVERS.find(x => x.id === serverSelect.value);
+      const prevVc = vcSelect.value;
+      vcSelect.innerHTML = `<option value="">Select VC</option>` + (s ? s.voice_channels.map(v => `<option value="${v.id}">${v.name}</option>`).join("") : "");
+      if (prevVc) vcSelect.value = prevVc;
+    }
 
-    $("statusEmoji").addEventListener("input", updatePreview);
-    $("statusText").addEventListener("input", updatePreview);
-    $("clearInputBtn").addEventListener("click", () => { $("statusText").value = ""; updatePreview(); });
-    document.querySelectorAll(".ep").forEach((b) => b.addEventListener("click", () => { $("statusEmoji").value = b.dataset.e; updatePreview(); }));
-    document.querySelectorAll(".pres-btn").forEach((b) => b.addEventListener("click", async () => {
-      state.presence = b.dataset.p;
-      updatePreview();
-      await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, presence: state.presence }) });
-      await syncState();
-    }));
-    $("lock247Btn").addEventListener("click", async () => {
-      state.stay247 = !state.stay247;
-      updatePreview();
-      await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, stay_247: state.stay247 }) });
-      await syncState();
-    });
-    $("saveStatusBtn").addEventListener("click", async () => {
-      await api("/api/status/update", {
+    async function addAccounts() {
+      const lines = rawAccounts.value.split("\n").map(s => s.trim()).filter(Boolean);
+      await fetch("/api/accounts", { method: "POST", headers: headers(), body: JSON.stringify({ raw_lines: lines }) });
+      rawAccounts.value = "";
+      refreshState();
+    }
+
+    async function deleteAccount(id) {
+      await fetch(`/api/accounts/${id}`, { method: "DELETE", headers: headers(false) });
+      refreshState();
+    }
+
+    async function clearAccounts() {
+      await fetch("/api/accounts/clear", { method: "POST", headers: headers(false) });
+      refreshState();
+    }
+
+    async function vcAction(action) {
+      await fetch("/api/vc/action", {
         method: "POST",
+        headers: headers(),
         body: JSON.stringify({
-          target: $("targetAccount").value,
-          presence: state.presence,
-          custom_emoji: $("statusEmoji").value.trim(),
-          custom_status: $("statusText").value.trim(),
+          action,
+          target: targetAcc.value,
+          server_id: serverSelect.value,
+          vc_id: vcSelect.value,
         }),
       });
-      await syncState();
-    });
-    $("deleteStatusBtn").addEventListener("click", async () => {
-      $("statusEmoji").value = "";
-      $("statusText").value = "";
-      updatePreview();
-      await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, clear_status: true }) });
-      await syncState();
-    });
+    }
 
-    $("loginForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      $("loginErr").textContent = "";
-      try {
-        const res = await api("/api/auth/login", {
-          method: "POST",
-          body: JSON.stringify({ username: $("loginUser").value.trim(), password: $("loginPass").value }),
-        });
-        state.token = res.token;
-        localStorage.setItem("ctk_token", res.token);
-        $("userMeta").textContent = `${res.username} (${res.role})`;
-        $("authModal").classList.add("hidden");
-        await syncState();
-      } catch (err) {
-        $("loginErr").textContent = err.message;
-      }
-    });
-
-    $("logoutBtn").addEventListener("click", () => { state.token = ""; localStorage.removeItem("ctk_token"); $("authModal").classList.remove("hidden"); });
-    $("refreshBtn").addEventListener("click", syncState);
-    $("serverSelect").addEventListener("change", () => renderVoiceChannels());
-
-    $("addTokensBtn").addEventListener("click", async () => {
-      const lines = $("tokenLines").value.split("\n").map((s) => s.trim()).filter(Boolean);
-      if (!lines.length) return;
-      await api("/api/accounts", { method: "POST", body: JSON.stringify({ raw_lines: lines }) });
-      $("tokenLines").value = "";
-      await syncState();
-    });
-    $("clearTokensBtn").addEventListener("click", async () => { await api("/api/accounts/clear", { method: "POST", body: "{}" }); await syncState(); });
-    $("saveVarBtn").addEventListener("click", async () => {
-      const key = $("varKey").value.trim();
-      if (!key) return;
-      await api("/api/variables", { method: "POST", body: JSON.stringify({ key, value: $("varVal").value.trim() }) });
-      $("varKey").value = $("varVal").value = "";
-      await syncState();
-    });
-
-    async function sendVc(action) {
-      const srv = selectedServerObj();
-      await api("/api/vc/action", {
+    async function updateStatus(clear_status) {
+      await fetch("/api/status/update", {
         method: "POST",
+        headers: headers(),
         body: JSON.stringify({
-          action, target: $("targetAccount").value,
-          server_id: srv?.id || "", server_name: srv?.name || "",
-          vc_id: $("vcSelect").value || "", vc_name: $("vcSelect").selectedOptions[0]?.textContent || "",
+          target: targetAcc.value,
+          presence: presenceSel.value,
+          custom_emoji: statusEmoji.value.trim(),
+          custom_status: statusText.value.trim(),
+          stay_247: stay247.checked,
+          clear_status,
         }),
       });
-      await syncState();
     }
-    ["join", "leave", "mute", "unmute", "deafen", "undeafen"].forEach((act) => {
-      $(act === "join" ? "joinVcBtn" : act === "leave" ? "leaveVcBtn" : `${act}Btn`).addEventListener("click", () => sendVc(act));
-    });
 
-    $("modeYtBtn").addEventListener("click", async () => { await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "update", source_mode: "yt" }) }); await syncState(); });
-    $("modeFileBtn").addEventListener("click", async () => { await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "update", source_mode: "file" }) }); await syncState(); });
-    $("audioFileInput").addEventListener("change", async (e) => {
-      const f = e.target.files?.[0];
+    async function uploadAudio() {
+      const f = audioFile.files[0];
       if (!f) return;
-      const fd = new FormData(); fd.append("file", f);
-      await api("/api/audio/upload", { method: "POST", body: fd });
-      await syncState();
-    });
-    $("loopBtn").addEventListener("click", async () => { await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "update", loop: !state.audio?.loop }) }); await syncState(); });
-    $("volSlider").addEventListener("input", () => { $("volLabel").textContent = `${$("volSlider").value}%`; });
-    $("volSlider").addEventListener("change", async () => { await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "update", volume: Number($("volSlider").value) }) }); });
-    document.querySelectorAll(".filter-btn").forEach((btn) => btn.addEventListener("click", async () => {
-      const k = btn.dataset.filter;
-      await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "update", filters: { [k]: !state.audio?.filters?.[k] } }) });
-      await syncState();
-    }));
-    $("playAudioBtn").addEventListener("click", async () => {
-      const srv = selectedServerObj();
-      await api("/api/audio/control", {
+      const fd = new FormData();
+      fd.append("file", f);
+      await fetch("/api/audio/upload", { method: "POST", headers: headers(false), body: fd });
+      sourceMode.value = "file";
+      refreshState();
+    }
+
+    async function audioControl(action) {
+      await fetch("/api/audio/control", {
         method: "POST",
+        headers: headers(),
         body: JSON.stringify({
-          action: "play", source_mode: state.audio?.source_mode || "yt", yt_url: $("ytUrlInput").value.trim(),
-          target: $("targetAccount").value, server_id: srv?.id || "", server_name: srv?.name || "",
-          vc_id: $("vcSelect").value || "", vc_name: $("vcSelect").selectedOptions[0]?.textContent || "",
-          volume: Number($("volSlider").value),
+          action,
+          target: targetAcc.value,
+          server_id: serverSelect.value,
+          vc_id: vcSelect.value,
+          source_mode: sourceMode.value,
+          yt_url: ytUrl.value.trim(),
+          loop: loopAudio.checked,
+          volume: Number(volume.value),
+          filters: {
+            bass_boost: fBass.checked,
+            nightcore: fNight.checked,
+            distortion: fDist.checked,
+            mono: fMono.checked,
+          },
         }),
       });
-      await syncState();
-    });
-    $("stopAudioBtn").addEventListener("click", async () => { await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "stop" }) }); await syncState(); });
-    $("clearLogsBtn").addEventListener("click", async () => { await api("/api/logs/clear", { method: "POST", body: "{}" }); await syncState(); });
+      refreshState();
+    }
 
-    if (state.token) { $("authModal").classList.add("hidden"); syncState(); }
-    setInterval(syncState, 3000);
+    async function loadUsers() {
+      const res = await fetch("/api/users", { headers: headers(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      usersTable.innerHTML = (data.users || []).map(u => `
+        <tr>
+          <td>${u.username}</td>
+          <td>${u.role}</td>
+          <td><button class="danger" onclick="deleteUser('${u.username}')">Delete</button></td>
+        </tr>
+      `).join("");
+    }
+
+    async function createUser() {
+      const res = await fetch("/api/users", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          username: newUsername.value.trim(),
+          password: newPassword.value,
+          role: newRole.value,
+        }),
+      });
+      const data = await res.json();
+      userMsg.textContent = res.ok ? `Created ${data.username} (${data.role})` : (data.error || "Error");
+      if (res.ok) {
+        newUsername.value = "";
+        newPassword.value = "";
+        loadUsers();
+      }
+    }
+
+    async function deleteUser(username) {
+      const res = await fetch(`/api/users/${encodeURIComponent(username)}`, {
+        method: "DELETE",
+        headers: headers(false),
+      });
+      const data = await res.json();
+      userMsg.textContent = res.ok ? `Deleted ${username}` : (data.error || "Error");
+      loadUsers();
+    }
+
+    async function saveVar() {
+      await fetch("/api/variables", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ key: varKey.value.trim(), value: varVal.value }),
+      });
+      varKey.value = ""; varVal.value = "";
+      refreshState();
+    }
+
+    async function deleteVar(key) {
+      await fetch(`/api/variables/${encodeURIComponent(key)}`, { method: "DELETE", headers: headers(false) });
+      refreshState();
+    }
+
+    async function clearLogs() {
+      await fetch("/api/logs/clear", { method: "POST", headers: headers(false) });
+      refreshState();
+    }
+
+    if (TOKEN) showApp();
   </script>
 </body>
 </html>
