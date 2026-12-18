@@ -25,7 +25,8 @@ ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
 VARS_FILE = os.path.join(DATA_DIR, "variables.json")
 
 DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "HUKUM")
-DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143)
+DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
+
 
 LOCK = threading.Lock()
 SESSIONS: Dict[str, dict] = {}
