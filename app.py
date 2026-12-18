@@ -1,6 +1,7 @@
 import asyncio
 import os
 import secrets
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -12,11 +13,12 @@ from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__, static_folder="static")
-UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-DASH_USER = os.getenv("DASHBOARD_USER", "admin")
-DASH_PASS = os.getenv("DASHBOARD_PASS", "change_me")
+DASH_USER = os.getenv("DASHBOARD_USER", "HUKUM")
+DASH_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
 
 LOCK = threading.Lock()
 SESSIONS: Dict[str, dict] = {}
@@ -24,7 +26,6 @@ ACCOUNTS: List[dict] = []
 VARIABLES: Dict[str, str] = {}
 LOGS: List[dict] = []
 
-# Runtime Discord self-bot clients mapped by account id
 BOT_LOOPS: Dict[str, asyncio.AbstractEventLoop] = {}
 BOT_CLIENTS: Dict[str, "SelfBotWorker"] = {}
 
@@ -44,16 +45,8 @@ AUDIO_STATE = {
     },
 }
 
-YTDL_OPTS = {
-    "format": "bestaudio/best",
-    "noplaylist": True,
-    "quiet": True,
-    "no_warnings": True,
-    "default_search": "auto",
-    "source_address": "0.0.0.0",
-}
-
-FFMPEG_BEFORE_OPTS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
+FFMPEG_BIN = shutil.which("ffmpeg") or "ffmpeg"
+FFMPEG_BEFORE_OPTS = "-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
 
 
 def add_log(level: str, message: str):
@@ -96,15 +89,40 @@ def build_ffmpeg_options(volume: int, filters: dict) -> str:
 
 
 def extract_yt_audio_url(url: str) -> Optional[str]:
-    try:
-        with yt_dlp.YoutubeDL(YTDL_OPTS) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if "entries" in info and info["entries"]:
-                info = info["entries"][0]
-            return info.get("url")
-    except Exception as exc:
-        add_log("ERROR", f"yt-dlp extraction failed: {exc}")
-        return None
+    ydl_candidates = [
+        {
+            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "default_search": "auto",
+            "source_address": "0.0.0.0",
+            "extractor_args": {"youtube": {"player_client": ["android", "web_safari", "web"]}},
+        },
+        {
+            "format": "bestaudio/best",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "default_search": "auto",
+            "source_address": "0.0.0.0",
+        },
+    ]
+    last_err = None
+    for opts in ydl_candidates:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+                if not info:
+                    continue
+                if "entries" in info and info["entries"]:
+                    info = next((e for e in info["entries"] if e), None)
+                if info and info.get("url"):
+                    return info["url"]
+        except Exception as exc:
+            last_err = exc
+    add_log("ERROR", f"yt-dlp extraction failed: {last_err}")
+    return None
 
 
 def map_presence(p: str) -> discord.Status:
@@ -134,6 +152,7 @@ class SelfBotWorker:
         self.self_deaf = False
         self._ready = False
         self._watchdog_started = False
+        self._play_lock = asyncio.Lock()
 
         @self.client.event
         async def on_ready():
@@ -146,6 +165,20 @@ class SelfBotWorker:
             if not self._watchdog_started:
                 self._watchdog_started = True
                 self.loop.create_task(self._vc_watchdog())
+
+        @self.client.event
+        async def on_voice_state_update(member, before, after):
+            if self.client.user and member.id == self.client.user.id:
+                if after.channel is None:
+                    self._update_account_meta(vc_id="", vc_name="")
+                else:
+                    self._update_account_meta(
+                        connected=True,
+                        server_id=str(after.channel.guild.id),
+                        server_name=after.channel.guild.name,
+                        vc_id=str(after.channel.id),
+                        vc_name=after.channel.name,
+                    )
 
     def _run(self):
         asyncio.set_event_loop(self.loop)
@@ -176,22 +209,33 @@ class SelfBotWorker:
             out.append({"id": str(g.id), "name": g.name, "voice_channels": vcs})
         return out
 
+    def _get_voice_client(self):
+        for vc in self.client.voice_clients:
+            if self.target_guild_id is None or vc.guild.id == self.target_guild_id:
+                return vc
+        return self.client.voice_clients[0] if self.client.voice_clients else None
+
     async def _vc_watchdog(self):
         while not self.client.is_closed():
             try:
                 if self.stay_247 and self.target_vc_id:
                     vc = self._get_voice_client()
                     if not vc or not vc.is_connected():
+                        add_log("WARN", f"[{self.label}] Watchdog rejoining VC {self.target_vc_id}...")
                         await self.join_vc(self.target_guild_id, self.target_vc_id)
+                        with LOCK:
+                            should_play = AUDIO_STATE["playing"]
+                            sm = AUDIO_STATE["source_mode"]
+                            yu = AUDIO_STATE["yt_url"]
+                            fp = AUDIO_STATE["audio_file_path"]
+                            vol = AUDIO_STATE["volume"]
+                            flt = dict(AUDIO_STATE["filters"])
+                        if should_play:
+                            await asyncio.sleep(1.5)
+                            await self.play_audio(sm, yu, fp, vol, flt)
             except Exception as exc:
                 add_log("WARN", f"[{self.label}] Watchdog rejoin error: {exc}")
             await asyncio.sleep(5)
-
-    def _get_voice_client(self):
-        for vc in self.client.voice_clients:
-            if self.target_guild_id is None or vc.guild.id == self.target_guild_id:
-                return vc
-        return None
 
     async def join_vc(self, guild_id: Optional[int], vc_id: int):
         channel = self.client.get_channel(vc_id)
@@ -205,8 +249,14 @@ class SelfBotWorker:
             if vc.channel.id != channel.id:
                 await vc.move_to(channel)
         else:
+            if vc:
+                try:
+                    await vc.disconnect(force=True)
+                except Exception:
+                    pass
             vc = await channel.connect(
                 reconnect=True,
+                timeout=30.0,
                 self_mute=self.self_mute,
                 self_deaf=self.self_deaf,
             )
@@ -263,58 +313,59 @@ class SelfBotWorker:
         add_log("ACTION", f"[{self.label}] Presence updated to {self.presence}.")
 
     async def play_audio(self, source_mode: str, yt_url: str, file_path: str, volume: int, filters: dict):
-        vc = self._get_voice_client()
-        if not vc or not vc.is_connected():
-            if self.target_vc_id:
-                await self.join_vc(self.target_guild_id, self.target_vc_id)
-                vc = self._get_voice_client()
-        if not vc or not vc.is_connected():
-            add_log("ERROR", f"[{self.label}] Not connected to a VC; cannot play.")
-            return
-
-        if source_mode == "file":
-            if not file_path or not os.path.exists(file_path):
-                add_log("ERROR", f"[{self.label}] Audio file not found.")
+        async with self._play_lock:
+            vc = self._get_voice_client()
+            if not vc or not vc.is_connected():
+                if self.target_vc_id:
+                    await self.join_vc(self.target_guild_id, self.target_vc_id)
+                    vc = self._get_voice_client()
+            if not vc or not vc.is_connected():
+                add_log("ERROR", f"[{self.label}] Not connected to a VC; cannot play.")
                 return
-            stream_url = file_path
-            before_opts = ""
-        else:
-            if not yt_url:
-                add_log("ERROR", f"[{self.label}] Empty YouTube URL.")
-                return
-            stream_url = extract_yt_audio_url(yt_url)
-            if not stream_url:
-                return
-            before_opts = FFMPEG_BEFORE_OPTS
 
-        if vc.is_playing() or vc.is_paused():
-            vc.stop()
+            if source_mode == "file":
+                if not file_path or not os.path.exists(file_path):
+                    add_log("ERROR", f"[{self.label}] Audio file not found.")
+                    return
+                stream_url = file_path
+                before_opts = "-nostdin"
+            else:
+                if not yt_url:
+                    add_log("ERROR", f"[{self.label}] Empty YouTube URL.")
+                    return
+                stream_url = await self.loop.run_in_executor(None, extract_yt_audio_url, yt_url)
+                if not stream_url:
+                    return
+                before_opts = FFMPEG_BEFORE_OPTS
 
-        ffmpeg_opts = build_ffmpeg_options(volume, filters)
-        source = discord.FFmpegPCMAudio(
-            stream_url,
-            before_options=before_opts,
-            options=ffmpeg_opts,
-        )
+            if vc.is_playing() or vc.is_paused():
+                vc.stop()
 
-        def _after(err):
-            if err:
-                add_log("ERROR", f"[{self.label}] Playback error: {err}")
-                return
-            with LOCK:
-                should_loop = AUDIO_STATE["loop"] and AUDIO_STATE["playing"]
-                sm = AUDIO_STATE["source_mode"]
-                yu = AUDIO_STATE["yt_url"]
-                fp = AUDIO_STATE["audio_file_path"]
-                vol = AUDIO_STATE["volume"]
-                flt = dict(AUDIO_STATE["filters"])
-            if should_loop:
-                asyncio.run_coroutine_threadsafe(
-                    self.play_audio(sm, yu, fp, vol, flt), self.loop
-                )
+            ffmpeg_opts = build_ffmpeg_options(volume, filters)
+            source = discord.FFmpegPCMAudio(
+                stream_url,
+                executable=FFMPEG_BIN,
+                before_options=before_opts,
+                options=ffmpeg_opts,
+            )
 
-        vc.play(source, after=_after)
-        add_log("ACTION", f"[{self.label}] Playing audio ({source_mode}).")
+            def _after(err):
+                if err:
+                    add_log("ERROR", f"[{self.label}] Playback error: {err}")
+                with LOCK:
+                    should_loop = AUDIO_STATE["loop"] and AUDIO_STATE["playing"]
+                    sm = AUDIO_STATE["source_mode"]
+                    yu = AUDIO_STATE["yt_url"]
+                    fp = AUDIO_STATE["audio_file_path"]
+                    vol = AUDIO_STATE["volume"]
+                    flt = dict(AUDIO_STATE["filters"])
+                if should_loop and not self.client.is_closed():
+                    asyncio.run_coroutine_threadsafe(
+                        self.play_audio(sm, yu, fp, vol, flt), self.loop
+                    )
+
+            vc.play(source, after=_after)
+            add_log("ACTION", f"[{self.label}] Playing audio ({source_mode}).")
 
     async def stop_audio(self):
         vc = self._get_voice_client()
@@ -360,7 +411,7 @@ def index():
 
 @app.route("/health")
 def health():
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "ffmpeg": bool(shutil.which("ffmpeg"))})
 
 
 @app.route("/api/auth/login", methods=["POST"])
@@ -610,3 +661,4 @@ def clear_logs():
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "5000"))
     app.run(host="0.0.0.0", port=port)
+```[cite: 6, 11]
