@@ -100,7 +100,7 @@ def sanitize_account(acc: dict) -> dict:
 
 
 def build_ffmpeg_filter() -> str:
-    # Volume gain is applied once via PCMVolumeTransformer to avoid double-gain clipping
+    # Single gain stage happens in PCMVolumeTransformer to avoid double-gain clipping
     filters = []
     fmap = audio_state.get("filters") or {}
     if fmap.get("bass_boost"):
@@ -394,7 +394,6 @@ def run_audio_loop():
             time.sleep(0.5)
             continue
 
-        # Give ffmpeg/voice client a brief moment to begin producing frames
         time.sleep(0.8)
 
         while not audio_stop_event.is_set():
@@ -431,6 +430,9 @@ def ensure_audio_thread():
     if audio_worker_thread is None or not audio_worker_thread.is_alive():
         audio_worker_thread = threading.Thread(target=run_audio_loop, daemon=True)
         audio_worker_thread.start()
+
+
+ensure_audio_thread()
 
 
 def fetch_discord_guilds_rest(token: str):
@@ -794,7 +796,7 @@ def vc_action():
 
                     try:
                         fut = asyncio.run_coroutine_threadsafe(_do_vc_connect(), loop)
-                        fut.result(timeout=8)
+                        fut.result(timeout=20)
                         joined_real += 1
                     except Exception as exc:
                         log_event("WARN", f"VC join issue on '{a['username']}': {exc}")
@@ -954,7 +956,7 @@ def audio_control():
 
                         try:
                             fut = asyncio.run_coroutine_threadsafe(_join_vc_for_audio(), loop)
-                            fut.result(timeout=8)
+                            fut.result(timeout=20)
                         except Exception as exc:
                             log_event("WARN", f"[{a.get('username')}] VC join before audio failed: {exc}")
 
