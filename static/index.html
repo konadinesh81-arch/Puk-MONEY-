@@ -268,7 +268,7 @@
       <div>
         <div class="chip" style="margin-bottom:10px;">SECURE ACCESS</div>
         <h2 style="font-size:1.25rem;">Dashboard Sign In</h2>
-        <p class="muted">Enter your operator credentials to continue.</p>
+        <p class="muted">Enter your credentials to continue.</p>
       </div>
       <div>
         <label for="loginUser">Username</label>
@@ -293,6 +293,7 @@
         </div>
       </div>
       <div class="controls-top">
+        <span id="quotaChip" class="chip">Quota: 0 / 0</span>
         <span class="chip"><span id="apiDot" class="pulse"></span><span id="apiStatus">Connecting</span></span>
         <button id="refreshBtn" class="ghost" type="button">Sync</button>
         <button id="logoutBtn" class="red" type="button">Logout</button>
@@ -364,23 +365,29 @@
         <div id="statusFeedback" class="muted"></div>
       </section>
 
-      <section class="panel">
+      <section class="panel" id="accountsPanel">
         <div class="panel-head">
           <h2 class="panel-title">Accounts</h2>
           <span id="accCount" class="chip">0 active</span>
         </div>
-        <div>
+        <div id="tokenAddBox">
           <label for="tokenLines">Account Tokens (one per line, optional label:token)</label>
           <textarea id="tokenLines" rows="3" placeholder="label:token_value"></textarea>
-        </div>
-        <div class="row">
-          <button id="addTokensBtn" class="grad" type="button">+ Add Accounts</button>
-          <button id="clearTokensBtn" class="ghost" type="button">Clear Mine</button>
+          <div class="seg" style="margin-top:9px;">
+            <div>
+              <label for="assignToSelect">Assign to User (optional)</label>
+              <select id="assignToSelect"><option value="">Unassigned</option></select>
+            </div>
+            <div style="align-self:end;" class="row">
+              <button id="addTokensBtn" class="grad" style="flex:1;" type="button">+ Add</button>
+              <button id="clearTokensBtn" class="ghost" type="button">Clear</button>
+            </div>
+          </div>
         </div>
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Account</th><th>Voice Channel</th><th>State</th><th></th></tr></thead>
-            <tbody id="accountsTable"><tr><td colspan="4" class="muted">No accounts loaded.</td></tr></tbody>
+            <thead><tr><th>Account</th><th>Owner / User</th><th>Voice Channel</th><th>State</th><th></th></tr></thead>
+            <tbody id="accountsTable"><tr><td colspan="5" class="muted">No accounts loaded.</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -455,8 +462,8 @@
     <div class="bento-2">
       <section class="panel" id="accountManagerPanel">
         <div class="panel-head">
-          <h2 class="panel-title">Account Manager</h2>
-          <span class="chip">Reseller / User Only</span>
+          <h2 class="panel-title">Account & Quota Manager</h2>
+          <span id="roleCapBadge" class="chip">Reseller / User</span>
         </div>
         <div class="seg">
           <div>
@@ -468,23 +475,25 @@
             <input id="newPassword" type="password" placeholder="Password" />
           </div>
         </div>
-        <div class="row">
-          <div style="flex:1;min-width:160px;">
+        <div class="seg">
+          <div>
             <label for="newRole">Role</label>
             <select id="newRole">
               <option value="reseller">reseller</option>
               <option value="user">user</option>
             </select>
           </div>
-          <div style="align-self:end;">
-            <button id="createUserBtn" class="grad" type="button">Create Account</button>
+          <div>
+            <label for="newQuota">Bot Quota (max_bots / allocated)</label>
+            <input id="newQuota" type="number" min="0" value="5" />
           </div>
         </div>
+        <button id="createUserBtn" class="grad" type="button">Create Account</button>
         <div id="userMsg" class="muted"></div>
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Username</th><th>Role</th><th></th></tr></thead>
-            <tbody id="usersTable"><tr><td colspan="3" class="muted">Admin login required.</td></tr></tbody>
+            <thead><tr><th>User</th><th>Role</th><th>Owner</th><th>Usage / Limit</th><th>Quota</th><th></th></tr></thead>
+            <tbody id="usersTable"><tr><td colspan="6" class="muted">Admin or reseller login required.</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -526,10 +535,13 @@
     const state = {
       token: localStorage.getItem("hukum_token") || localStorage.getItem("ctk_token") || "",
       role: localStorage.getItem("hukum_role") || "",
+      username: "",
       presence: "online",
       stay247: false,
       servers: [],
       accounts: [],
+      usersForAssign: [],
+      quota: { max_total_bots: 100, total_bots: 0, my_max_bots: 0, my_used_bots: 0, my_allocated_bots: 0 },
       audio: { source_mode: "yt", yt_url: "", audio_file_name: "", loop: false, playing: false, volume: 100, filters: {} },
       variables: {},
       logs: [],
@@ -541,8 +553,31 @@
       $("apiStatus").textContent = text;
     }
 
-    function applyRoleVisibility() {
-      $("accountManagerPanel").classList.toggle("hidden", state.role !== "admin");
+    function applyRoleUI() {
+      const isUser = state.role === "user";
+      const canManageUsers = state.role === "admin" || state.role === "reseller";
+      $("tokenAddBox").classList.toggle("hidden", isUser);
+      $("accountManagerPanel").classList.toggle("hidden", !canManageUsers);
+
+      if (state.role === "reseller") {
+        $("newRole").innerHTML = '<option value="user">user</option>';
+        $("roleCapBadge").textContent = "Reseller -> User Only";
+      } else {
+        $("newRole").innerHTML = '<option value="reseller">reseller</option><option value="user">user</option>';
+        $("roleCapBadge").textContent = "Admin -> Reseller / User";
+      }
+
+      const q = state.quota || {};
+      if (state.role === "admin") {
+        $("quotaChip").textContent = `Global Bots: ${q.total_bots ?? 0} / ${q.max_total_bots ?? 100}`;
+      } else if (state.role === "reseller") {
+        $("quotaChip").textContent = `Reseller Cap: ${q.my_used_bots ?? 0} / ${q.my_max_bots ?? 0}`;
+      } else {
+        $("quotaChip").textContent = `Allocated: ${q.my_used_bots ?? 0} / ${q.my_allocated_bots ?? 0}`;
+      }
+      if (state.username) {
+        $("userMeta").textContent = `${state.username} (${state.role})`;
+      }
     }
 
     function updatePreview() {
@@ -601,21 +636,44 @@
       if (preferred && vcs.some((v) => String(v.id) === String(preferred))) $("vcSelect").value = preferred;
     }
 
+    function renderAssignDropdown() {
+      const prev = $("assignToSelect").value;
+      $("assignToSelect").innerHTML = '<option value="">Unassigned</option>';
+      for (const u of (state.usersForAssign || [])) {
+        const o = document.createElement("option");
+        o.value = u.username;
+        o.textContent = `${u.username} (cap ${u.allocated_bots})`;
+        $("assignToSelect").appendChild(o);
+      }
+      if (prev) $("assignToSelect").value = prev;
+    }
+
     function renderAccounts() {
       const prev = $("targetAccount").value;
       $("targetAccount").innerHTML = `<option value="ALL">All Accounts (${state.accounts.length})</option>`;
       $("accCount").textContent = `${state.accounts.length} active`;
       if (!state.accounts.length) {
-        $("accountsTable").innerHTML = '<tr><td colspan="4" class="muted">No accounts loaded.</td></tr>';
+        $("accountsTable").innerHTML = '<tr><td colspan="5" class="muted">No accounts loaded.</td></tr>';
         return;
       }
+      const canAssign = state.role === "admin" || state.role === "reseller";
       $("accountsTable").innerHTML = state.accounts.map((a) => {
         $("targetAccount").insertAdjacentHTML("beforeend", `<option value="${a.id}">${a.username} (${a.masked})</option>`);
+        const ownerCol = canAssign
+          ? `<span class="muted">owner: ${a.owner || "-"}</span><br><select style="padding:5px 7px;font-size:0.78rem;margin-top:4px;" onchange="assignAccount('${a.id}', this.value)">
+               <option value="">Unassigned</option>
+               ${(state.usersForAssign || []).map(u => `<option value="${u.username}" ${a.assigned_to === u.username ? "selected" : ""}>${u.username}</option>`).join("")}
+             </select>`
+          : `<span class="muted">${a.assigned_to || "-"}</span>`;
+        const delBtn = state.role === "user"
+          ? ""
+          : `<button class="red" style="padding:6px 10px;" onclick="deleteAccount('${a.id}')">Remove</button>`;
         return `<tr>
           <td><strong>${a.username}</strong><br><span class="muted">${a.masked}</span></td>
+          <td>${ownerCol}</td>
           <td>${a.vc_name ? `${a.server_name || ""} / ${a.vc_name}` : "Idle"}</td>
           <td>${a.connected ? "Live" : "Offline"}</td>
-          <td><button class="red" style="padding:6px 10px;" onclick="deleteAccount('${a.id}')">Remove</button></td>
+          <td>${delBtn}</td>
         </tr>`;
       }).join("");
       if (prev) $("targetAccount").value = prev;
@@ -664,13 +722,29 @@
     }
 
     async function loadUsers() {
-      if (state.role !== "admin") return;
+      if (state.role !== "admin" && state.role !== "reseller") return;
       try {
         const d = await api("/api/users");
         const list = d.users || [];
         $("usersTable").innerHTML = list.length
-          ? list.map((u) => `<tr><td>${u.username}</td><td>${u.role}</td><td><button class="red" style="padding:5px 9px;" onclick="deleteUser('${encodeURIComponent(u.username)}')">Delete</button></td></tr>`).join("")
-          : '<tr><td colspan="3" class="muted">No accounts yet.</td></tr>';
+          ? list.map((u) => {
+              const cap = u.role === "reseller" ? u.max_bots : u.allocated_bots;
+              const used = u.role === "reseller" ? u.used_bots : u.assigned_count;
+              return `<tr>
+                <td><strong>${u.username}</strong></td>
+                <td>${u.role}</td>
+                <td class="muted">${u.owner || "-"}</td>
+                <td>${used} / ${cap}</td>
+                <td>
+                  <div class="row" style="gap:5px;">
+                    <input id="q_${u.username}" type="number" min="0" value="${cap}" style="width:74px;padding:5px 7px;font-size:0.78rem;" />
+                    <button class="ghost" style="padding:5px 8px;font-size:0.76rem;" onclick="updateQuota('${u.username}')">Save</button>
+                  </div>
+                </td>
+                <td><button class="red" style="padding:5px 9px;" onclick="deleteUser('${encodeURIComponent(u.username)}')">Del</button></td>
+              </tr>`;
+            }).join("")
+          : '<tr><td colspan="6" class="muted">No accounts yet.</td></tr>';
       } catch {}
     }
 
@@ -679,14 +753,18 @@
       try {
         const d = await api("/api/state");
         state.role = d.role || state.role;
+        state.username = d.username || state.username;
         localStorage.setItem("hukum_role", state.role);
-        applyRoleVisibility();
+        state.quota = d.quota || state.quota;
+        state.usersForAssign = d.users_for_assign || [];
         state.servers = d.servers || [];
         state.accounts = d.accounts || [];
         state.audio = d.audio || state.audio;
         state.variables = d.variables || {};
         state.logs = d.logs || [];
         setApi(true, "Online");
+        applyRoleUI();
+        renderAssignDropdown();
         renderServers(); renderAccounts(); renderVariables(); renderAudio(); renderLogs();
         await loadUsers();
       } catch {
@@ -694,12 +772,29 @@
       }
     }
 
-    async function deleteAccount(id) { await api(`/api/accounts/${id}`, { method: "DELETE" }); await syncState(); }
+    async function deleteAccount(id) {
+      try { await api(`/api/accounts/${id}`, { method: "DELETE" }); await syncState(); }
+      catch (err) { $("statusFeedback").textContent = err.message; }
+    }
+    async function assignAccount(id, assign_to) {
+      try { await api(`/api/accounts/${id}/assign`, { method: "POST", body: JSON.stringify({ assign_to }) }); await syncState(); }
+      catch (err) { $("userMsg").textContent = err.message; }
+    }
+    async function updateQuota(username) {
+      const val = Number($(`q_${username}`)?.value || 0);
+      try {
+        await api(`/api/users/${encodeURIComponent(username)}/quota`, { method: "POST", body: JSON.stringify({ quota: val }) });
+        $("userMsg").textContent = `Updated quota for ${username} -> ${val}`;
+        await syncState();
+      } catch (err) { $("userMsg").textContent = err.message; }
+    }
     async function deleteVar(k) { await api(`/api/variables/${k}`, { method: "DELETE" }); await syncState(); }
     async function deleteUser(username) {
-      await api(`/api/users/${username}`, { method: "DELETE" });
-      $("userMsg").textContent = `Deleted ${decodeURIComponent(username)}`;
-      await loadUsers();
+      try {
+        await api(`/api/users/${username}`, { method: "DELETE" });
+        $("userMsg").textContent = `Deleted ${decodeURIComponent(username)}`;
+        await syncState();
+      } catch (err) { $("userMsg").textContent = err.message; }
     }
 
     $("statusEmoji").addEventListener("input", updatePreview);
@@ -712,9 +807,7 @@
       try {
         await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, presence: state.presence }) });
         $("statusFeedback").textContent = `Presence set to ${state.presence}.`;
-      } catch (err) {
-        $("statusFeedback").textContent = err.message;
-      }
+      } catch (err) { $("statusFeedback").textContent = err.message; }
       await syncState();
     }));
     $("lock247Btn").addEventListener("click", async () => {
@@ -735,9 +828,7 @@
           }),
         });
         $("statusFeedback").textContent = "Status update sent.";
-      } catch (err) {
-        $("statusFeedback").textContent = err.message;
-      }
+      } catch (err) { $("statusFeedback").textContent = err.message; }
       await syncState();
     });
     $("deleteStatusBtn").addEventListener("click", async () => {
@@ -753,6 +844,7 @@
       const username = $("newUsername").value.trim();
       const password = $("newPassword").value;
       const role = $("newRole").value;
+      const quota = Math.max(0, Number($("newQuota").value || 0));
       if (role === "admin") {
         $("userMsg").textContent = "Only reseller and user roles are allowed.";
         return;
@@ -760,15 +852,13 @@
       try {
         const res = await api("/api/users", {
           method: "POST",
-          body: JSON.stringify({ username, password, role }),
+          body: JSON.stringify({ username, password, role, quota }),
         });
-        $("userMsg").textContent = `Created ${res.username} (${res.role})`;
+        $("userMsg").textContent = `Created ${res.username} (${res.role}, quota=${res.quota})`;
         $("newUsername").value = "";
         $("newPassword").value = "";
-        await loadUsers();
-      } catch (err) {
-        $("userMsg").textContent = err.message;
-      }
+        await syncState();
+      } catch (err) { $("userMsg").textContent = err.message; }
     });
 
     $("loginForm").addEventListener("submit", async (e) => {
@@ -781,21 +871,20 @@
         });
         state.token = res.token;
         state.role = res.role || "user";
+        state.username = res.username || "";
         localStorage.setItem("hukum_token", res.token);
         localStorage.setItem("hukum_role", state.role);
         localStorage.setItem("ctk_token", res.token);
-        $("userMeta").textContent = `${res.username} (${state.role})`;
-        applyRoleVisibility();
+        applyRoleUI();
         $("authModal").classList.add("hidden");
         await syncState();
-      } catch (err) {
-        $("loginErr").textContent = err.message;
-      }
+      } catch (err) { $("loginErr").textContent = err.message; }
     });
 
     $("logoutBtn").addEventListener("click", () => {
       state.token = "";
       state.role = "";
+      state.username = "";
       localStorage.removeItem("hukum_token");
       localStorage.removeItem("hukum_role");
       localStorage.removeItem("ctk_token");
@@ -807,11 +896,19 @@
     $("addTokensBtn").addEventListener("click", async () => {
       const lines = $("tokenLines").value.split("\n").map((s) => s.trim()).filter(Boolean);
       if (!lines.length) return;
-      await api("/api/accounts", { method: "POST", body: JSON.stringify({ raw_lines: lines }) });
-      $("tokenLines").value = "";
-      await syncState();
+      try {
+        await api("/api/accounts", {
+          method: "POST",
+          body: JSON.stringify({ raw_lines: lines, assign_to: $("assignToSelect").value }),
+        });
+        $("tokenLines").value = "";
+        await syncState();
+      } catch (err) { $("statusFeedback").textContent = err.message; }
     });
-    $("clearTokensBtn").addEventListener("click", async () => { await api("/api/accounts/clear", { method: "POST", body: "{}" }); await syncState(); });
+    $("clearTokensBtn").addEventListener("click", async () => {
+      try { await api("/api/accounts/clear", { method: "POST", body: "{}" }); await syncState(); }
+      catch (err) { $("statusFeedback").textContent = err.message; }
+    });
     $("saveVarBtn").addEventListener("click", async () => {
       const key = $("varKey").value.trim();
       if (!key) return;
@@ -869,7 +966,7 @@
     $("stopAudioBtn").addEventListener("click", async () => { await api("/api/audio/control", { method: "POST", body: JSON.stringify({ action: "stop" }) }); await syncState(); });
     $("clearLogsBtn").addEventListener("click", async () => { await api("/api/logs/clear", { method: "POST", body: "{}" }); await syncState(); });
 
-    applyRoleVisibility();
+    applyRoleUI();
     if (state.token) { $("authModal").classList.add("hidden"); syncState(); }
     setInterval(syncState, 3000);
   </script>
