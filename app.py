@@ -26,6 +26,7 @@ VARS_FILE = os.path.join(DATA_DIR, "variables.json")
 
 DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "admin")
 DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
+CREATABLE_ROLES = ("reseller", "user")
 
 LOCK = threading.Lock()
 SESSIONS: Dict[str, dict] = {}
@@ -536,7 +537,7 @@ def login():
     if not user or not secrets.compare_digest(password, user.get("password", "")):
         return jsonify({"error": "Invalid credentials"}), 401
     token = secrets.token_hex(24)
-    role = user.get("role", "operator")
+    role = user.get("role", "user")
     with LOCK:
         SESSIONS[token] = {"username": username, "role": role, "created": time.time()}
     add_log("ACTION", f"Operator '{username}' ({role}) logged in.")
@@ -565,9 +566,11 @@ def create_user():
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
-    role = (data.get("role") or "operator").strip().lower()
-    if role not in ("admin", "operator"):
-        role = "operator"
+    role = (data.get("role") or "user").strip().lower()
+    if role == "admin":
+        return jsonify({"error": "Only reseller and user accounts can be created"}), 400
+    if role not in CREATABLE_ROLES:
+        role = "user"
     if not username or len(password) < 4:
         return jsonify({"error": "Username and password (min 4 chars) required"}), 400
     with LOCK:
@@ -613,7 +616,7 @@ def get_state():
         "audio": audio_safe,
         "variables": vars_copy,
         "logs": logs_copy,
-        "role": auth.get("role", "operator"),
+        "role": auth.get("role", "user"),
     })
 
 
