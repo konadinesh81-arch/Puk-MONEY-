@@ -9,20 +9,21 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #05040a;
-      --surface: rgba(16, 13, 30, 0.82);
-      --surface-2: rgba(25, 20, 48, 0.94);
+      --bg: #040308;
+      --surface: rgba(15, 11, 28, 0.8);
+      --surface-2: rgba(24, 18, 46, 0.94);
       --line: rgba(168, 85, 247, 0.22);
-      --line-hi: rgba(217, 70, 239, 0.65);
-      --text: #f6f0ff;
-      --muted: #a699c4;
+      --line-hi: rgba(217, 70, 239, 0.68);
+      --text: #f7f2ff;
+      --muted: #a596c7;
       --purple: #9333ea;
       --pink: #ec4899;
       --cyan: #22d3ee;
       --ok: #22c55e;
-      --warn: #f59e0b;
-      --err: #ef4444;
-      --r: 18px;
+      --idle: #f59e0b;
+      --dnd: #ef4444;
+      --inv: #64748b;
+      --r: 20px;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -32,9 +33,9 @@
       font-family: "Space Grotesk", system-ui, sans-serif;
       color: var(--text);
       background:
-        radial-gradient(900px 520px at 12% -5%, rgba(147, 51, 234, 0.24), transparent 60%),
-        radial-gradient(760px 480px at 90% 4%, rgba(236, 72, 153, 0.16), transparent 58%),
-        radial-gradient(640px 420px at 50% 100%, rgba(34, 211, 238, 0.08), transparent 60%),
+        radial-gradient(960px 540px at 8% -6%, rgba(147, 51, 234, 0.28), transparent 58%),
+        radial-gradient(820px 500px at 94% 2%, rgba(236, 72, 153, 0.19), transparent 56%),
+        radial-gradient(700px 440px at 50% 100%, rgba(34, 211, 238, 0.09), transparent 62%),
         var(--bg);
       padding: 20px;
       position: relative;
@@ -47,14 +48,14 @@
       inset: 0;
       pointer-events: none;
       background-image:
-        linear-gradient(rgba(168, 85, 247, 0.045) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(168, 85, 247, 0.045) 1px, transparent 1px);
-      background-size: 32px 32px;
-      mask-image: radial-gradient(ellipse at center, #000 35%, transparent 85%);
+        linear-gradient(rgba(168, 85, 247, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(168, 85, 247, 0.04) 1px, transparent 1px);
+      background-size: 34px 34px;
+      mask-image: radial-gradient(ellipse at center, #000 35%, transparent 86%);
     }
 
     .shell {
-      max-width: 1220px;
+      max-width: 1260px;
       margin: 0 auto;
       display: grid;
       gap: 18px;
@@ -62,31 +63,30 @@
       z-index: 1;
     }
 
-    /* Header */
     .topbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 14px;
-      padding: 16px 20px;
+      padding: 16px 22px;
       border-radius: var(--r);
-      background: linear-gradient(125deg, rgba(22, 17, 42, 0.9), rgba(12, 10, 22, 0.92));
+      background: linear-gradient(125deg, rgba(22, 16, 44, 0.92), rgba(11, 8, 22, 0.94));
       border: 1px solid var(--line);
-      backdrop-filter: blur(16px);
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      backdrop-filter: blur(18px);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
 
     .brand { display: flex; align-items: center; gap: 14px; }
     .logo {
-      width: 44px; height: 44px; border-radius: 13px;
+      width: 46px; height: 46px; border-radius: 14px;
       display: grid; place-items: center;
-      font-family: "JetBrains Mono", monospace; font-weight: 700; font-size: 0.95rem;
+      font-family: "JetBrains Mono", monospace; font-weight: 700; font-size: 1rem;
       color: #fff;
       background: linear-gradient(135deg, var(--purple), var(--pink));
-      box-shadow: 0 0 26px rgba(217, 70, 239, 0.45);
+      box-shadow: 0 0 28px rgba(217, 70, 239, 0.48);
     }
-    .brand h1 { font-size: 1.12rem; letter-spacing: 0.5px; }
+    .brand h1 { font-size: 1.14rem; letter-spacing: 0.6px; }
     .brand p { font-size: 0.8rem; color: var(--muted); }
 
     .controls-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -98,17 +98,16 @@
       background: rgba(147, 51, 234, 0.14);
       border: 1px solid var(--line);
     }
-    .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+    .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
     .pulse.ok { background: var(--ok); box-shadow: 0 0 12px var(--ok); }
-    .pulse.err { background: var(--err); box-shadow: 0 0 12px var(--err); }
+    .pulse.err { background: var(--dnd); box-shadow: 0 0 12px var(--dnd); }
 
-    /* Bento Grid */
     .bento-2 {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 18px;
     }
-    @media (max-width: 900px) { .bento-2 { grid-template-columns: 1fr; } }
+    @media (max-width: 920px) { .bento-2 { grid-template-columns: 1fr; } }
 
     .panel {
       background: var(--surface);
@@ -117,18 +116,18 @@
       padding: 20px;
       display: grid;
       gap: 15px;
-      backdrop-filter: blur(14px);
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.45);
       transition: border-color 0.2s ease;
     }
-    .panel:hover { border-color: rgba(192, 132, 252, 0.38); }
+    .panel:hover { border-color: rgba(217, 70, 239, 0.42); }
 
     .panel-head {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid rgba(168, 85, 247, 0.14);
+      padding-bottom: 11px;
+      border-bottom: 1px solid rgba(168, 85, 247, 0.15);
     }
-    .panel-title { font-size: 1rem; font-weight: 700; letter-spacing: 0.2px; }
+    .panel-title { font-size: 1rem; font-weight: 700; }
 
     label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
 
@@ -151,14 +150,16 @@
 
     .row { display: flex; flex-wrap: wrap; gap: 9px; }
     .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .presence-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 520px) { .presence-grid { grid-template-columns: repeat(2, 1fr); } }
 
     button {
       cursor: pointer;
       border: 1px solid transparent;
       border-radius: 12px;
-      padding: 10px 15px;
+      padding: 10px 14px;
       font-family: inherit;
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       font-weight: 600;
       color: #fff;
       background: var(--surface-2);
@@ -167,11 +168,55 @@
     button:hover { filter: brightness(1.08); }
     button:active { transform: scale(0.97); }
 
-    .grad { background: linear-gradient(135deg, var(--purple), var(--pink)); box-shadow: 0 8px 24px rgba(168, 85, 247, 0.32); }
+    .grad { background: linear-gradient(135deg, var(--purple), var(--pink)); box-shadow: 0 8px 24px rgba(168, 85, 247, 0.34); }
     .green { background: linear-gradient(135deg, #15803d, #22c55e); }
     .red { background: linear-gradient(135deg, #b91c1c, #ef4444); }
-    .ghost { background: rgba(168, 85, 247, 0.1); border-color: var(--line); color: var(--text); }
+    .ghost { background: rgba(168, 85, 247, 0.11); border-color: var(--line); color: var(--text); }
     .on { background: linear-gradient(135deg, #7e22ce, #db2777); border-color: var(--line-hi); }
+
+    /* Discord-inspired Status Card */
+    .status-preview {
+      border-radius: 16px;
+      background: linear-gradient(160deg, rgba(28, 23, 46, 0.96), rgba(13, 11, 22, 0.98));
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+    }
+    .preview-top { display: flex; align-items: center; gap: 12px; }
+    .avatar-wrap { position: relative; width: 48px; height: 48px; flex-shrink: 0; }
+    .avatar {
+      width: 48px; height: 48px; border-radius: 50%;
+      display: grid; place-items: center;
+      font-weight: 700; font-size: 1rem;
+      background: linear-gradient(135deg, #1f1a33, #3b1d5e);
+      border: 2px solid rgba(217, 70, 239, 0.5);
+    }
+    .s-dot {
+      position: absolute; right: -1px; bottom: -1px;
+      width: 15px; height: 15px; border-radius: 50%;
+      border: 3px solid #141122;
+      background: var(--ok);
+    }
+    .s-dot.idle { background: var(--idle); }
+    .s-dot.dnd { background: var(--dnd); }
+    .s-dot.invisible { background: var(--inv); }
+
+    .status-bar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(6, 5, 11, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .emoji-btn {
+      width: 42px; height: 42px; padding: 0;
+      display: grid; place-items: center; font-size: 1.25rem;
+      border-radius: 10px; background: rgba(168, 85, 247, 0.16);
+      border: 1px solid var(--line);
+    }
+    .emoji-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+    .ep { padding: 5px 9px; font-size: 0.9rem; border-radius: 9px; }
 
     .meter { display: grid; gap: 7px; }
     .meter-top { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); }
@@ -179,7 +224,7 @@
 
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid rgba(168, 85, 247, 0.13); }
-    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.5px; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.5px; }
 
     .term {
       font-family: "JetBrains Mono", monospace;
@@ -190,8 +235,7 @@
       padding: 13px;
       max-height: 250px;
       overflow-y: auto;
-      display: grid;
-      gap: 6px;
+      display: grid; gap: 6px;
     }
     .line { display: flex; gap: 8px; line-height: 1.4; }
     .ts { color: #736594; }
@@ -200,7 +244,6 @@
     .L-WARN { color: #fbbf24; }
     .L-ERROR { color: #f87171; }
 
-    /* Auth Modal */
     .modal {
       position: fixed; inset: 0; z-index: 60;
       background: rgba(4, 3, 9, 0.86);
@@ -257,7 +300,71 @@
       </div>
     </header>
 
+    <!-- Row 1: Bot Status Studio & Accounts -->
     <div class="bento-2">
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Set Status & Presence</h2>
+          <span id="lockBadge" class="chip">24/7 Lock: OFF</span>
+        </div>
+
+        <div class="status-preview">
+          <div class="preview-top">
+            <div class="avatar-wrap">
+              <div class="avatar" id="previewAvatar">HK</div>
+              <span class="s-dot" id="previewDot"></span>
+            </div>
+            <div>
+              <div style="font-weight:700;" id="previewName">HUKUM</div>
+              <div class="muted" id="previewStatusLine">💀 HUKUM HERE</div>
+            </div>
+          </div>
+
+          <div class="status-bar">
+            <input id="statusEmoji" class="emoji-btn" type="text" maxlength="8" value="💀" title="Emoji" />
+            <input id="statusText" type="text" placeholder="HUKUM HERE" value="HUKUM HERE" />
+            <button id="clearInputBtn" class="ghost" style="padding:8px 10px;" type="button" title="Clear input">×</button>
+          </div>
+
+          <div class="emoji-presets">
+            <button type="button" class="ghost ep" data-e="💀">💀</button>
+            <button type="button" class="ghost ep" data-e="⚡">⚡</button>
+            <button type="button" class="ghost ep" data-e="🎧">🎧</button>
+            <button type="button" class="ghost ep" data-e="🔥">🔥</button>
+            <button type="button" class="ghost ep" data-e="👑">👑</button>
+            <button type="button" class="ghost ep" data-e="🖤">🖤</button>
+          </div>
+        </div>
+
+        <div class="presence-grid">
+          <button type="button" class="on pres-btn" data-p="online">Online</button>
+          <button type="button" class="ghost pres-btn" data-p="idle">Idle</button>
+          <button type="button" class="ghost pres-btn" data-p="dnd">DND</button>
+          <button type="button" class="ghost pres-btn" data-p="invisible">Invisible</button>
+        </div>
+
+        <div class="seg">
+          <div>
+            <label for="clearAtSelect">Clear at</label>
+            <select id="clearAtSelect">
+              <option value="never">Don't clear</option>
+              <option value="1h">1 hour</option>
+              <option value="4h">4 hours</option>
+              <option value="24h">Today</option>
+            </select>
+          </div>
+          <div>
+            <label>24/7 VC Lock</label>
+            <button id="lock247Btn" class="ghost" style="width:100%;" type="button">Toggle 24/7 Lock</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <button id="saveStatusBtn" class="grad" style="flex:1;" type="button">Save Status</button>
+          <button id="deleteStatusBtn" class="red" type="button">Delete status</button>
+        </div>
+      </section>
+
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">Accounts</h2>
@@ -278,29 +385,9 @@
           </table>
         </div>
       </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Custom Variables</h2>
-        </div>
-        <div>
-          <label for="varKey">Variable Name</label>
-          <input id="varKey" type="text" placeholder="Variable name" />
-        </div>
-        <div>
-          <label for="varVal">Variable Value</label>
-          <input id="varVal" type="text" placeholder="Variable value" />
-        </div>
-        <button id="saveVarBtn" class="green" type="button">+ Save Variable</button>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead><tr><th>Key</th><th>Value</th><th></th></tr></thead>
-            <tbody id="varsTable"><tr><td colspan="3" class="muted">No variables saved.</td></tr></tbody>
-          </table>
-        </div>
-      </section>
     </div>
 
+    <!-- Row 2: VC Routing & Audio Streamer -->
     <div class="bento-2">
       <section class="panel">
         <div class="panel-head">
@@ -367,20 +454,46 @@
       </section>
     </div>
 
-    <section class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title">Live Console</h2>
-        <button id="clearLogsBtn" class="ghost" type="button">Clear</button>
-      </div>
-      <div id="consoleBox" class="term">
-        <div class="line"><span class="ts">--:--:--</span><span class="L-INFO">Waiting for telemetry...</span></div>
-      </div>
-    </section>
+    <!-- Row 3: Custom Variables & Live Console -->
+    <div class="bento-2">
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Custom Variables</h2>
+        </div>
+        <div>
+          <label for="varKey">Variable Name</label>
+          <input id="varKey" type="text" placeholder="Variable name" />
+        </div>
+        <div>
+          <label for="varVal">Variable Value</label>
+          <input id="varVal" type="text" placeholder="Variable value" />
+        </div>
+        <button id="saveVarBtn" class="green" type="button">+ Save Variable</button>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Key</th><th>Value</th><th></th></tr></thead>
+            <tbody id="varsTable"><tr><td colspan="3" class="muted">No variables saved.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Live Console</h2>
+          <button id="clearLogsBtn" class="ghost" type="button">Clear</button>
+        </div>
+        <div id="consoleBox" class="term">
+          <div class="line"><span class="ts">--:--:--</span><span class="L-INFO">Waiting for telemetry...</span></div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <script>
     const state = {
       token: localStorage.getItem("ctk_token") || "",
+      presence: "online",
+      stay247: false,
       servers: [],
       accounts: [],
       audio: { source_mode: "yt", yt_url: "", audio_file_name: "", loop: false, playing: false, volume: 100, filters: {} },
@@ -392,6 +505,18 @@
     function setApi(ok, text) {
       $("apiDot").className = "pulse " + (ok ? "ok" : "err");
       $("apiStatus").textContent = text;
+    }
+
+    function updatePreview() {
+      const emoji = $("statusEmoji").value.trim();
+      const text = $("statusText").value.trim();
+      $("previewStatusLine").textContent = `${emoji} ${text}`.trim() || "No custom status";
+      $("previewDot").className = `s-dot ${state.presence}`;
+      document.querySelectorAll(".pres-btn").forEach((b) => {
+        b.className = b.dataset.p === state.presence ? "on pres-btn" : "ghost pres-btn";
+      });
+      $("lockBadge").textContent = `24/7 Lock: ${state.stay247 ? "ON" : "OFF"}`;
+      $("lock247Btn").className = state.stay247 ? "on" : "ghost";
     }
 
     async function api(path, opts = {}) {
@@ -453,6 +578,15 @@
         </tr>`;
       }).join("");
       if (prev) $("targetAccount").value = prev;
+
+      const first = state.accounts[0];
+      if (first) {
+        $("previewName").textContent = first.username;
+        $("previewAvatar").textContent = first.username.slice(0, 2).toUpperCase();
+        state.presence = first.presence || state.presence;
+        state.stay247 = Boolean(first.stay_247);
+      }
+      updatePreview();
     }
 
     function renderVariables() {
@@ -506,6 +640,42 @@
 
     async function deleteAccount(id) { await api(`/api/accounts/${id}`, { method: "DELETE" }); await syncState(); }
     async function deleteVar(k) { await api(`/api/variables/${k}`, { method: "DELETE" }); await syncState(); }
+
+    $("statusEmoji").addEventListener("input", updatePreview);
+    $("statusText").addEventListener("input", updatePreview);
+    $("clearInputBtn").addEventListener("click", () => { $("statusText").value = ""; updatePreview(); });
+    document.querySelectorAll(".ep").forEach((b) => b.addEventListener("click", () => { $("statusEmoji").value = b.dataset.e; updatePreview(); }));
+    document.querySelectorAll(".pres-btn").forEach((b) => b.addEventListener("click", async () => {
+      state.presence = b.dataset.p;
+      updatePreview();
+      await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, presence: state.presence }) });
+      await syncState();
+    }));
+    $("lock247Btn").addEventListener("click", async () => {
+      state.stay247 = !state.stay247;
+      updatePreview();
+      await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, stay_247: state.stay247 }) });
+      await syncState();
+    });
+    $("saveStatusBtn").addEventListener("click", async () => {
+      await api("/api/status/update", {
+        method: "POST",
+        body: JSON.stringify({
+          target: $("targetAccount").value,
+          presence: state.presence,
+          custom_emoji: $("statusEmoji").value.trim(),
+          custom_status: $("statusText").value.trim(),
+        }),
+      });
+      await syncState();
+    });
+    $("deleteStatusBtn").addEventListener("click", async () => {
+      $("statusEmoji").value = "";
+      $("statusText").value = "";
+      updatePreview();
+      await api("/api/status/update", { method: "POST", body: JSON.stringify({ target: $("targetAccount").value, clear_status: true }) });
+      await syncState();
+    });
 
     $("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
