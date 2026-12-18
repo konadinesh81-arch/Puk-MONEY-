@@ -100,7 +100,6 @@ def sanitize_account(acc: dict) -> dict:
 
 
 def build_ffmpeg_filter() -> str:
-    # Single gain stage happens in PCMVolumeTransformer to avoid double-gain clipping
     filters = []
     fmap = audio_state.get("filters") or {}
     if fmap.get("bass_boost"):
