@@ -414,7 +414,7 @@ class SelfBotWorker:
                         self_mute=self.self_mute,
                         self_deaf=self.self_deaf,
                     )
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(1.2)
                 vc = self._get_voice_client()
                 if not vc or not vc.is_connected():
                     add_log("ERROR", f"[{self.label}] VC connection did not stay active.")
@@ -532,10 +532,8 @@ class SelfBotWorker:
                     with LOCK:
                         AUDIO_STATE["playing"] = False
                     return
-                stream_url = extracted["url"]
-                ua = extracted["headers"].get("User-Agent")
-                ua_opt = f' -user_agent "{ua}"' if ua else ""
-                before_opts = f"{FFMPEG_BEFORE_OPTS}{ua_opt}"
+                stream_url = extracted["url"] if isinstance(extracted, dict) else extracted
+                before_opts = FFMPEG_BEFORE_OPTS
 
             if vc.is_playing() or vc.is_paused():
                 vc.stop()
