@@ -284,7 +284,9 @@ class SelfBotWorker:
         self.self_deaf = False
         self._ready = False
         self._watchdog_started = False
+        self._manual_leave = False
         self._play_lock = asyncio.Lock()
+        self._vc_lock = asyncio.Lock()
 
         @self.client.event
         async def on_ready():
@@ -311,6 +313,7 @@ class SelfBotWorker:
                 if after.channel is None:
                     self._update_account_meta(vc_id="", vc_name="")
                 else:
+                    self._manual_leave = False
                     self._update_account_meta(
                         connected=True,
                         server_id=str(after.channel.guild.id),
@@ -358,67 +361,90 @@ class SelfBotWorker:
     async def _vc_watchdog(self):
         while not self.client.is_closed():
             try:
-                if self.stay_247 and self.target_vc_id:
+                if self.stay_247 and self.target_vc_id and not self._manual_leave:
                     vc = self._get_voice_client()
                     if not vc or not vc.is_connected():
                         add_log("WARN", f"[{self.label}] Watchdog rejoining VC {self.target_vc_id}...")
-                        await self.join_vc(self.target_guild_id, self.target_vc_id)
-                        with LOCK:
-                            should_play = AUDIO_STATE["playing"]
-                            sm = AUDIO_STATE["source_mode"]
-                            yu = AUDIO_STATE["yt_url"]
-                            fp = AUDIO_STATE["audio_file_path"]
-                            vol = AUDIO_STATE["volume"]
-                            flt = dict(AUDIO_STATE["filters"])
-                        if should_play:
-                            await asyncio.sleep(1.5)
-                            await self.play_audio(sm, yu, fp, vol, flt)
+                        joined = await self.join_vc(self.target_guild_id, self.target_vc_id)
+                        if joined:
+                            with LOCK:
+                                should_play = AUDIO_STATE["playing"]
+                                sm = AUDIO_STATE["source_mode"]
+                                yu = AUDIO_STATE["yt_url"]
+                                fp = AUDIO_STATE["audio_file_path"]
+                                vol = AUDIO_STATE["volume"]
+                                flt = dict(AUDIO_STATE["filters"])
+                            if should_play:
+                                await asyncio.sleep(1.5)
+                                await self.play_audio(sm, yu, fp, vol, flt)
             except Exception as exc:
                 add_log("WARN", f"[{self.label}] Watchdog rejoin error: {exc}")
             await asyncio.sleep(6)
 
-    async def join_vc(self, guild_id: Optional[int], vc_id: int):
-        channel = self.client.get_channel(vc_id)
-        if not channel or not isinstance(channel, discord.VoiceChannel):
-            add_log("ERROR", f"[{self.label}] Voice channel {vc_id} not found.")
-            return
-        self.target_guild_id = channel.guild.id
-        self.target_vc_id = channel.id
-        vc = self._get_voice_client()
-        if vc and vc.is_connected():
-            if vc.channel.id != channel.id:
-                await vc.move_to(channel)
-        else:
+    async def join_vc(self, guild_id: Optional[int], vc_id: int) -> bool:
+        async with self._vc_lock:
+            if not self._ready:
+                add_log("WARN", f"[{self.label}] Client not ready yet; cannot join VC.")
+                return False
+            channel = self.client.get_channel(vc_id)
+            if not channel or not isinstance(channel, discord.VoiceChannel):
+                add_log("ERROR", f"[{self.label}] Voice channel {vc_id} not found.")
+                return False
+
+            self._manual_leave = False
+            self.target_guild_id = channel.guild.id
+            self.target_vc_id = channel.id
+
+            try:
+                vc = self._get_voice_client()
+                if vc and vc.is_connected():
+                    if vc.channel.id != channel.id:
+                        await vc.move_to(channel)
+                else:
+                    if vc:
+                        try:
+                            await vc.disconnect(force=True)
+                        except Exception:
+                            pass
+                    vc = await channel.connect(
+                        reconnect=True,
+                        timeout=30.0,
+                        self_mute=self.self_mute,
+                        self_deaf=self.self_deaf,
+                    )
+                await asyncio.sleep(0.8)
+                vc = self._get_voice_client()
+                if not vc or not vc.is_connected():
+                    add_log("ERROR", f"[{self.label}] VC connection did not stay active.")
+                    return False
+
+                self._update_account_meta(
+                    connected=True,
+                    server_id=str(channel.guild.id),
+                    server_name=channel.guild.name,
+                    vc_id=str(channel.id),
+                    vc_name=channel.name,
+                    target_guild_id=self.target_guild_id,
+                    target_vc_id=self.target_vc_id,
+                )
+                add_log("ACTION", f"[{self.label}] Joined VC: {channel.guild.name} / {channel.name}")
+                return True
+            except Exception as exc:
+                add_log("ERROR", f"[{self.label}] Failed to join VC {channel.name}: {exc}")
+                return False
+
+    async def leave_vc(self):
+        async with self._vc_lock:
+            self._manual_leave = True
+            self.target_vc_id = None
+            vc = self._get_voice_client()
             if vc:
                 try:
                     await vc.disconnect(force=True)
                 except Exception:
                     pass
-            vc = await channel.connect(
-                reconnect=True,
-                timeout=30.0,
-                self_mute=self.self_mute,
-                self_deaf=self.self_deaf,
-            )
-        await asyncio.sleep(0.8)
-        self._update_account_meta(
-            connected=True,
-            server_id=str(channel.guild.id),
-            server_name=channel.guild.name,
-            vc_id=str(channel.id),
-            vc_name=channel.name,
-            target_guild_id=self.target_guild_id,
-            target_vc_id=self.target_vc_id,
-        )
-        add_log("ACTION", f"[{self.label}] Joined VC: {channel.guild.name} / {channel.name}")
-
-    async def leave_vc(self):
-        self.target_vc_id = None
-        vc = self._get_voice_client()
-        if vc:
-            await vc.disconnect(force=True)
-        self._update_account_meta(vc_id="", vc_name="", target_vc_id=None)
-        add_log("ACTION", f"[{self.label}] Left VC.")
+            self._update_account_meta(vc_id="", vc_name="", target_vc_id=None)
+            add_log("ACTION", f"[{self.label}] Left VC.")
 
     async def set_voice_flags(self, mute: Optional[bool] = None, deaf: Optional[bool] = None):
         if mute is not None:
@@ -477,10 +503,16 @@ class SelfBotWorker:
             vc = self._get_voice_client()
             if not vc or not vc.is_connected():
                 if self.target_vc_id:
-                    await self.join_vc(self.target_guild_id, self.target_vc_id)
+                    joined = await self.join_vc(self.target_guild_id, self.target_vc_id)
+                    if not joined:
+                        with LOCK:
+                            AUDIO_STATE["playing"] = False
+                        return
                     vc = self._get_voice_client()
             if not vc or not vc.is_connected():
                 add_log("ERROR", f"[{self.label}] Not connected to a VC; cannot play.")
+                with LOCK:
+                    AUDIO_STATE["playing"] = False
                 return
 
             if source_mode == "file":
@@ -512,6 +544,9 @@ class SelfBotWorker:
             def _after(err):
                 if err:
                     add_log("ERROR", f"[{self.label}] Playback error: {err}")
+                current_vc = self._get_voice_client()
+                if not current_vc or not current_vc.is_connected() or self._manual_leave:
+                    return
                 with LOCK:
                     should_loop = AUDIO_STATE["loop"] and AUDIO_STATE["playing"]
                     sm = AUDIO_STATE["source_mode"]
@@ -695,7 +730,6 @@ def create_user():
                     "max_bots": quota,
                 }
             else:
-                # Admin-created user defaults to admin pool (unowned or admin-owned)
                 USERS[username] = {
                     "username": username,
                     "password": password,
@@ -704,7 +738,6 @@ def create_user():
                     "allocated_bots": quota,
                 }
         else:
-            # Reseller can only create users under their own quota
             if role != "user":
                 return jsonify({"error": "Resellers can only create user accounts"}), 403
             reseller_cap = int(USERS[actor_name].get("max_bots", 0) or 0)
@@ -795,7 +828,6 @@ def delete_user(username):
         if actor_role not in ("admin", "reseller"):
             return jsonify({"error": "Forbidden"}), 403
 
-        # Unassign bots from deleted user
         for acc in ACCOUNTS:
             if acc.get("assigned_to") == username:
                 acc["assigned_to"] = ""
@@ -854,46 +886,55 @@ def add_accounts():
         return jsonify({"error": "Users cannot add raw bot tokens; contact your reseller"}), 403
 
     data = request.get_json(silent=True) or {}
-    lines = data.get("raw_lines") or []
+    lines = [str(x).strip() for x in (data.get("raw_lines") or []) if str(x).strip()]
     assign_to = (data.get("assign_to") or "").strip()
-    added = 0
 
+    to_start = []
     with LOCK:
         if assign_to:
             target_u = USERS.get(assign_to)
             if not target_u or target_u.get("role") != "user":
                 return jsonify({"error": "Invalid assign_to user"}), 400
             if role == "reseller" and target_u.get("owner") != uname:
-                return jsonify({"error": "Cannot assign to user outside your reseller account"}), 403
+                return jsonify({"error": "You can only assign to users under your reseller account"}), 403
 
+        parsed = []
         for raw in lines:
-            raw = str(raw).strip()
-            if not raw:
-                continue
-            if len(ACCOUNTS) >= MAX_TOTAL_BOTS:
-                return jsonify({"error": f"Global bot limit ({MAX_TOTAL_BOTS}) reached", "added": added}), 400
-            if role == "reseller" and reseller_used_bots(uname) >= auth["max_bots"]:
-                return jsonify({"error": f"Reseller bot limit ({auth['max_bots']}) reached", "added": added}), 400
-            if assign_to:
-                u_cap = int(USERS[assign_to].get("allocated_bots", 0) or 0)
-                if user_assigned_bots_count(assign_to) >= u_cap:
-                    return jsonify({"error": f"User '{assign_to}' bot quota ({u_cap}) reached", "added": added}), 400
-
             if ":" in raw:
                 label, tok = raw.split(":", 1)
             else:
-                label, tok = f"Account_{len(ACCOUNTS)+1}", raw
-            label = label.strip() or f"Account_{len(ACCOUNTS)+1}"
+                label, tok = f"Account_{len(ACCOUNTS) + len(parsed) + 1}", raw
+            label = label.strip() or f"Account_{len(ACCOUNTS) + len(parsed) + 1}"
             tok = tok.strip()
-            if not tok:
-                continue
+            if tok:
+                parsed.append((label, tok))
+
+        if not parsed:
+            return jsonify({"error": "No valid tokens provided"}), 400
+
+        if len(ACCOUNTS) + len(parsed) > MAX_TOTAL_BOTS:
+            return jsonify({"error": f"Global bot limit ({MAX_TOTAL_BOTS}) exceeded"}), 400
+
+        if role == "reseller":
+            cap = int(USERS[uname].get("max_bots", 0) or 0)
+            used = reseller_used_bots(uname)
+            if used + len(parsed) > cap:
+                return jsonify({"error": f"Reseller quota ({cap}) exceeded. Used: {used}"}), 400
+
+        if assign_to:
+            u_alloc = int(USERS[assign_to].get("allocated_bots", 0) or 0)
+            u_assigned = user_assigned_bots_count(assign_to)
+            if u_assigned + len(parsed) > u_alloc:
+                return jsonify({"error": f"User quota ({u_alloc}) exceeded. Assigned: {u_assigned}"}), 400
+
+        for label, tok in parsed:
             acc_id = secrets.token_hex(6)
             entry = {
                 "id": acc_id,
                 "username": label,
                 "token": tok,
                 "masked": mask_token(tok),
-                "owner": uname,
+                "owner": uname if role == "reseller" else DEFAULT_ADMIN_USER,
                 "assigned_to": assign_to,
                 "connected": False,
                 "server_id": "",
@@ -908,13 +949,14 @@ def add_accounts():
                 "target_vc_id": None,
             }
             ACCOUNTS.append(entry)
-            save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-            worker = SelfBotWorker(acc_id, label, tok)
-            worker.start()
-            added += 1
+            to_start.append((acc_id, label, tok))
+        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
 
-    add_log("INFO", f"'{uname}' started {added} account worker(s).")
-    return jsonify({"ok": True, "added": added})
+    for acc_id, label, tok in to_start:
+        SelfBotWorker(acc_id, label, tok).start()
+
+    add_log("INFO", f"'{uname}' started {len(to_start)} account worker(s).")
+    return jsonify({"ok": True, "added": len(to_start)})
 
 
 @app.route("/api/accounts/<acc_id>/assign", methods=["POST"])
@@ -936,19 +978,22 @@ def assign_account(acc_id):
             return jsonify({"error": "Account not found"}), 404
         if role == "reseller" and acc.get("owner") != uname:
             return jsonify({"error": "Forbidden"}), 403
+
         if assign_to:
             target_u = USERS.get(assign_to)
             if not target_u or target_u.get("role") != "user":
-                return jsonify({"error": "Target user not found"}), 404
+                return jsonify({"error": "Invalid user"}), 400
             if role == "reseller" and target_u.get("owner") != uname:
-                return jsonify({"error": "User does not belong to you"}), 403
-            u_cap = int(target_u.get("allocated_bots", 0) or 0)
-            if acc.get("assigned_to") != assign_to and user_assigned_bots_count(assign_to) >= u_cap:
-                return jsonify({"error": f"User '{assign_to}' quota ({u_cap}) full"}), 400
+                return jsonify({"error": "Forbidden"}), 403
+            if acc.get("assigned_to") != assign_to:
+                alloc = int(target_u.get("allocated_bots", 0) or 0)
+                used = user_assigned_bots_count(assign_to)
+                if used + 1 > alloc:
+                    return jsonify({"error": f"User quota ({alloc}) exceeded"}), 400
         acc["assigned_to"] = assign_to
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
 
-    add_log("ACTION", f"'{uname}' assigned bot {acc_id} -> '{assign_to or 'unassigned'}'.")
+    add_log("INFO", f"'{uname}' assigned account {acc_id} -> '{assign_to or 'unassigned'}'.")
     return jsonify({"ok": True})
 
 
@@ -959,14 +1004,14 @@ def delete_account(acc_id):
         return jsonify({"error": "Unauthorized"}), 401
     role = auth.get("role")
     uname = auth.get("username")
-    if role == "user":
-        return jsonify({"error": "Users cannot remove bots"}), 403
 
     with LOCK:
         acc = next((a for a in ACCOUNTS if a["id"] == acc_id), None)
         if not acc:
             return jsonify({"error": "Account not found"}), 404
         if role == "reseller" and acc.get("owner") != uname:
+            return jsonify({"error": "Forbidden"}), 403
+        if role == "user" and acc.get("assigned_to") != uname:
             return jsonify({"error": "Forbidden"}), 403
         ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] != acc_id]
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
@@ -975,7 +1020,7 @@ def delete_account(acc_id):
     BOT_LOOPS.pop(acc_id, None)
     if worker and worker.loop.is_running():
         asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
-    add_log("WARN", f"'{uname}' removed account {acc_id}.")
+    add_log("WARN", f"Removed account {acc_id}.")
     return jsonify({"ok": True})
 
 
@@ -990,17 +1035,21 @@ def clear_accounts():
         return jsonify({"error": "Forbidden"}), 403
 
     with LOCK:
-        to_remove = [a["id"] for a in ACCOUNTS if role == "admin" or a.get("owner") == uname]
-        ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] not in to_remove]
+        if role == "admin":
+            removed_ids = [a["id"] for a in ACCOUNTS]
+            ACCOUNTS.clear()
+        else:
+            removed_ids = [a["id"] for a in ACCOUNTS if a.get("owner") == uname]
+            ACCOUNTS[:] = [a for a in ACCOUNTS if a.get("owner") != uname]
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
 
-    for acc_id in to_remove:
-        worker = BOT_CLIENTS.pop(acc_id, None)
-        BOT_LOOPS.pop(acc_id, None)
+    for aid in removed_ids:
+        worker = BOT_CLIENTS.pop(aid, None)
+        BOT_LOOPS.pop(aid, None)
         if worker and worker.loop.is_running():
             asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
-    add_log("WARN", f"'{uname}' cleared {len(to_remove)} account(s).")
-    return jsonify({"ok": True, "removed": len(to_remove)})
+    add_log("WARN", f"'{uname}' cleared {len(removed_ids)} account(s).")
+    return jsonify({"ok": True, "cleared": len(removed_ids)})
 
 
 @app.route("/api/status/update", methods=["POST"])
@@ -1010,10 +1059,7 @@ def update_status():
         return jsonify({"error": "Unauthorized"}), 401
     data = request.get_json(silent=True) or {}
     target = data.get("target", "ALL")
-    targets = iter_scoped_targets(auth, target)
-    if not targets:
-        return jsonify({"error": "No accessible bots in target"}), 403
-    for w in targets:
+    for w in iter_scoped_targets(auth, target):
         if "stay_247" in data:
             w.stay_247 = bool(data["stay_247"])
             w._update_account_meta(stay_247=w.stay_247)
@@ -1033,13 +1079,10 @@ def vc_action():
     data = request.get_json(silent=True) or {}
     action = data.get("action")
     target = data.get("target", "ALL")
-    targets = iter_scoped_targets(auth, target)
-    if not targets:
-        return jsonify({"error": "No accessible bots in target"}), 403
     server_id = int(data["server_id"]) if str(data.get("server_id", "")).isdigit() else None
     vc_id = int(data["vc_id"]) if str(data.get("vc_id", "")).isdigit() else None
 
-    for w in targets:
+    for w in iter_scoped_targets(auth, target):
         if action == "join" and vc_id:
             run_coro(w.acc_id, w.join_vc(server_id, vc_id))
         elif action == "leave":
@@ -1057,7 +1100,8 @@ def vc_action():
 
 @app.route("/api/audio/upload", methods=["POST"])
 def audio_upload():
-    if not get_auth_user():
+    auth = get_auth_user()
+    if not auth:
         return jsonify({"error": "Unauthorized"}), 401
     file = request.files.get("file")
     if not file or not file.filename:
@@ -1100,23 +1144,33 @@ def audio_control():
         vol = AUDIO_STATE["volume"]
         flt = dict(AUDIO_STATE["filters"])
 
-    targets = iter_scoped_targets(auth, target)
     if action == "play":
-        if not targets:
-            return jsonify({"error": "No accessible bots in target"}), 403
-        with LOCK:
-            AUDIO_STATE["playing"] = True
         server_id = int(data["server_id"]) if str(data.get("server_id", "")).isdigit() else None
         vc_id = int(data["vc_id"]) if str(data.get("vc_id", "")).isdigit() else None
-        for w in targets:
+        targets = iter_scoped_targets(auth, target)
+        if not targets:
+            return jsonify({"error": "No target accounts available"}), 400
+
+        with LOCK:
+            AUDIO_STATE["playing"] = True
+
+        async def _join_and_play(worker: SelfBotWorker):
             if vc_id:
-                w.target_guild_id = server_id
-                w.target_vc_id = vc_id
-            run_coro(w.acc_id, w.play_audio(sm, yu, fp, vol, flt))
+                worker.target_guild_id = server_id
+                worker.target_vc_id = vc_id
+                joined = await worker.join_vc(server_id, vc_id)
+                if not joined:
+                    with LOCK:
+                        AUDIO_STATE["playing"] = False
+                    return
+            await worker.play_audio(sm, yu, fp, vol, flt)
+
+        for w in targets:
+            run_coro(w.acc_id, _join_and_play(w))
     elif action == "stop":
         with LOCK:
             AUDIO_STATE["playing"] = False
-        for w in targets:
+        for w in iter_scoped_targets(auth, target):
             run_coro(w.acc_id, w.stop_audio())
     else:
         add_log("INFO", "Updated audio settings.")
@@ -1125,7 +1179,8 @@ def audio_control():
 
 @app.route("/api/variables", methods=["POST"])
 def save_var():
-    if not get_auth_user():
+    auth = get_auth_user()
+    if not auth:
         return jsonify({"error": "Unauthorized"}), 401
     data = request.get_json(silent=True) or {}
     key = (data.get("key") or "").strip()
@@ -1140,7 +1195,8 @@ def save_var():
 
 @app.route("/api/variables/<key>", methods=["DELETE"])
 def delete_var(key):
-    if not get_auth_user():
+    auth = get_auth_user()
+    if not auth:
         return jsonify({"error": "Unauthorized"}), 401
     with LOCK:
         VARIABLES.pop(key, None)
@@ -1151,7 +1207,8 @@ def delete_var(key):
 
 @app.route("/api/logs/clear", methods=["POST"])
 def clear_logs():
-    if not get_auth_user():
+    auth = get_auth_user()
+    if not auth:
         return jsonify({"error": "Unauthorized"}), 401
     with LOCK:
         LOGS.clear()
