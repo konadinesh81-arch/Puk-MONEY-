@@ -204,14 +204,13 @@ def build_ffmpeg_options(volume: int, filters: dict) -> str:
     return opts
 
 
-def extract_yt_audio_url(url: str) -> Optional[str]:
+def extract_yt_audio_url(url: str) -> Optional[dict]:
     cookie_file = os.getenv("YTDL_COOKIE_FILE", "")
     base_opts = {
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
         "default_search": "auto",
-        "source_address": "0.0.0.0",
     }
     if cookie_file and os.path.exists(cookie_file):
         base_opts["cookiefile"] = cookie_file
@@ -237,7 +236,10 @@ def extract_yt_audio_url(url: str) -> Optional[str]:
                 if "entries" in info and info["entries"]:
                     info = next((e for e in info["entries"] if e), None)
                 if info and info.get("url"):
-                    return info["url"]
+                    return {
+                        "url": info["url"],
+                        "headers": info.get("http_headers") or {},
+                    }
         except Exception as exc:
             last_err = exc
     add_log("ERROR", f"yt-dlp extraction failed: {last_err}")
@@ -525,10 +527,15 @@ class SelfBotWorker:
                 if not yt_url:
                     add_log("ERROR", f"[{self.label}] Empty YouTube URL.")
                     return
-                stream_url = await self.loop.run_in_executor(None, extract_yt_audio_url, yt_url)
-                if not stream_url:
+                extracted = await self.loop.run_in_executor(None, extract_yt_audio_url, yt_url)
+                if not extracted:
+                    with LOCK:
+                        AUDIO_STATE["playing"] = False
                     return
-                before_opts = FFMPEG_BEFORE_OPTS
+                stream_url = extracted["url"]
+                ua = extracted["headers"].get("User-Agent")
+                ua_opt = f' -user_agent "{ua}"' if ua else ""
+                before_opts = f"{FFMPEG_BEFORE_OPTS}{ua_opt}"
 
             if vc.is_playing() or vc.is_paused():
                 vc.stop()
