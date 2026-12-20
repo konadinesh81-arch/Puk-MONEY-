@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import json
 import os
 import secrets
@@ -67,6 +68,14 @@ def add_log(level: str, message: str):
             del LOGS[:-250]
 
 
+def clean_token(tok: str) -> str:
+    t = (tok or "").strip().strip('"').strip("'")
+    for prefix in ("Bot ", "Bearer "):
+        if t.startswith(prefix):
+            t = t[len(prefix):].strip()
+    return t
+
+
 def mask_token(tok: str) -> str:
     if len(tok) <= 8:
         return "***"
@@ -114,6 +123,9 @@ def normalize_users_and_accounts():
             changed_a = True
         if "assigned_to" not in acc:
             acc["assigned_to"] = ""
+            changed_a = True
+        if "last_error" not in acc:
+            acc["last_error"] = ""
             changed_a = True
     if changed_a:
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
@@ -265,13 +277,23 @@ def build_custom_activity(emoji: str, text: str) -> Optional[discord.CustomActiv
         return discord.CustomActivity(name=label or " ")
 
 
+def create_self_client() -> discord.Client:
+    kwargs = {}
+    sig = inspect.signature(discord.Client.__init__)
+    if "chunk_guilds_at_startup" in sig.parameters:
+        kwargs["chunk_guilds_at_startup"] = False
+    if "max_messages" in sig.parameters:
+        kwargs["max_messages"] = None
+    return discord.Client(**kwargs)
+
+
 class SelfBotWorker:
     def __init__(self, acc_id: str, label: str, token: str):
         self.acc_id = acc_id
         self.label = label
-        self.token = token
+        self.token = clean_token(token)
         self.loop = asyncio.new_event_loop()
-        self.client = discord.Client()
+        self.client = create_self_client()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.target_guild_id: Optional[int] = None
         self.target_vc_id: Optional[int] = None
@@ -282,6 +304,7 @@ class SelfBotWorker:
         self.self_mute = False
         self.self_deaf = False
         self._ready = False
+        self._stopped = False
         self._watchdog_started = False
         self._manual_leave = False
         self._play_lock = asyncio.Lock()
@@ -290,7 +313,11 @@ class SelfBotWorker:
         @self.client.event
         async def on_ready():
             self._ready = True
-            self._update_account_meta(username=str(self.client.user), connected=True)
+            self._update_account_meta(
+                username=str(self.client.user),
+                connected=True,
+                last_error="",
+            )
             add_log("ACTION", f"[{self.label}] Logged in as {self.client.user}")
             if self.presence != "online" or self.custom_status or self.custom_emoji:
                 try:
@@ -323,11 +350,37 @@ class SelfBotWorker:
 
     def _run(self):
         asyncio.set_event_loop(self.loop)
-        try:
-            self.loop.run_until_complete(self.client.start(self.token))
-        except Exception as exc:
-            add_log("ERROR", f"[{self.label}] Login/connection error: {exc}")
-            self._update_account_meta(connected=False)
+        backoff = 5
+        while not self._stopped:
+            try:
+                if not self.token:
+                    raise ValueError("Empty token")
+                start_sig = inspect.signature(self.client.start)
+                if "bot" in start_sig.parameters:
+                    coro = self.client.start(self.token, bot=False)
+                else:
+                    coro = self.client.start(self.token)
+                self.loop.run_until_complete(coro)
+                break
+            except discord.LoginFailure as exc:
+                err_msg = f"Invalid/expired token ({exc})"
+                add_log("ERROR", f"[{self.label}] Login failed: {err_msg}")
+                self._update_account_meta(connected=False, last_error=err_msg)
+                break
+            except Exception as exc:
+                err_msg = str(exc) or exc.__class__.__name__
+                add_log("ERROR", f"[{self.label}] Login/connection error: {err_msg}")
+                self._update_account_meta(connected=False, last_error=err_msg)
+                if self._stopped or "401" in err_msg or "Unauthorized" in err_msg:
+                    break
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 60)
+                if not self.client.is_closed():
+                    try:
+                        self.loop.run_until_complete(self.client.close())
+                    except Exception:
+                        pass
+                self.client = create_self_client()
 
     def start(self):
         BOT_CLIENTS[self.acc_id] = self
@@ -358,7 +411,7 @@ class SelfBotWorker:
         return self.client.voice_clients[0] if self.client.voice_clients else None
 
     async def _vc_watchdog(self):
-        while not self.client.is_closed():
+        while not self.client.is_closed() and not self._stopped:
             try:
                 if self.stay_247 and self.target_vc_id and not self._manual_leave:
                     vc = self._get_voice_client()
@@ -561,12 +614,16 @@ class SelfBotWorker:
         add_log("WARN", f"[{self.label}] Stopped audio.")
 
     async def shutdown(self):
+        self._stopped = True
         self.stay_247 = False
         try:
             await self.leave_vc()
         except Exception:
             pass
-        await self.client.close()
+        try:
+            await self.client.close()
+        except Exception:
+            pass
 
 
 def run_coro(acc_id: str, coro):
@@ -600,7 +657,7 @@ def restore_saved_workers():
     with LOCK:
         snapshot = [dict(a) for a in ACCOUNTS]
     for acc in snapshot:
-        tok = acc.get("token")
+        tok = clean_token(acc.get("token", ""))
         if not tok:
             continue
         worker = SelfBotWorker(acc["id"], acc.get("username", "Account"), tok)
@@ -832,12 +889,13 @@ def add_accounts():
     with LOCK:
         parsed = []
         for raw in lines:
-            if ":" in raw:
+            if ":" in raw and not raw.startswith(("mfa.", "MTE", "MTI", "OTI", "NzE", "ODE", "ODU", "ODY", "ODc", "ODg", "ODk", "OTA", "OTE", "OTI", "OTM", "OTQ", "OTV", "OTY", "OTc", "OTg", "OTk", "MTA", "MTE")):
                 label, tok = raw.split(":", 1)
             else:
                 label, tok = f"Account_{len(ACCOUNTS) + len(parsed) + 1}", raw
-            if tok.strip():
-                parsed.append((label.strip() or f"Account_{len(ACCOUNTS) + len(parsed) + 1}", tok.strip()))
+            tok = clean_token(tok)
+            if tok:
+                parsed.append((label.strip() or f"Account_{len(ACCOUNTS) + len(parsed) + 1}", tok))
         if not parsed:
             return jsonify({"error": "No valid tokens"}), 400
         if len(ACCOUNTS) + len(parsed) > MAX_TOTAL_BOTS:
@@ -860,6 +918,7 @@ def add_accounts():
                 "owner": uname if role == "reseller" else DEFAULT_ADMIN_USER,
                 "assigned_to": assign_to,
                 "connected": False,
+                "last_error": "",
                 "server_id": "",
                 "server_name": "",
                 "vc_id": "",
