@@ -3,24 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>HUKUM VC & Audio Panel</title>
+  <title>HUKUM SELF DASHBOARD </title>
   <style>
     :root {
       --bg: #040308;
-      --panel: rgba(13, 9, 24, 0.92);
-      --panel-2: #140d24;
-      --border: rgba(147, 51, 234, 0.28);
-      --border-strong: rgba(168, 85, 247, 0.55);
-      --accent: #9333ea;
-      --accent-2: #7e22ce;
-      --accent-soft: rgba(147, 51, 234, 0.16);
-      --text: #f5f3ff;
-      --muted: #c4b5fd;
-      --dim: #8b7ab8;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --err: #ef4444;
-      --radius: 16px;
+      --panel: rgba(14, 10, 28, 0.88);
+      --panel-2: rgba(24, 16, 46, 0.92);
+      --border: rgba(168, 85, 247, 0.28);
+      --border-strong: rgba(34, 211, 238, 0.55);
+      --p: #9333ea;
+      --m: #ec4899;
+      --c: #06b6d4;
+      --g: #10b981;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --dim: #94a3b8;
+      --err: #fb7185;
+      --radius: 18px;
     }
 
     * {
@@ -35,27 +34,42 @@
       min-height: 100dvh;
       color: var(--text);
       background:
-        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(147, 51, 234, 0.28), transparent 65%),
-        radial-gradient(circle at 85% 20%, rgba(109, 40, 217, 0.14), transparent 45%),
+        radial-gradient(circle at 12% 8%, rgba(147, 51, 234, 0.34), transparent 42%),
+        radial-gradient(circle at 88% 14%, rgba(6, 182, 212, 0.24), transparent 40%),
+        radial-gradient(circle at 55% 92%, rgba(236, 72, 153, 0.20), transparent 45%),
         var(--bg);
       overflow-x: hidden;
     }
 
     .wrap {
       width: 100%;
-      max-width: 1320px;
+      max-width: 1360px;
       margin: 0 auto;
       padding: clamp(12px, 2.5vw, 24px);
-      padding-bottom: max(20px, env(safe-area-inset-bottom));
+      padding-bottom: max(22px, env(safe-area-inset-bottom));
     }
 
     .card {
+      position: relative;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: clamp(14px, 2vw, 20px);
-      backdrop-filter: blur(10px);
+      padding: clamp(14px, 2vw, 22px);
+      backdrop-filter: blur(14px);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
       min-width: 0;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: var(--radius);
+      padding: 1px;
+      background: linear-gradient(135deg, rgba(168, 85, 247, 0.45), rgba(6, 182, 212, 0.22), rgba(236, 72, 153, 0.35));
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
     }
 
     .grid { display: grid; gap: 14px; min-width: 0; }
@@ -79,67 +93,114 @@
       z-index: 20;
     }
     .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-    .brand h1 { margin: 0; font-size: clamp(17px, 2.2vw, 22px); letter-spacing: 0.2px; }
+    .brand h1 {
+      margin: 0;
+      font-size: clamp(18px, 2.3vw, 23px);
+      font-weight: 800;
+      background: linear-gradient(90deg, #f5d0fe, #67e8f9, #f9a8d4);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
 
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
     .row > * { min-width: 0; }
-    .grow { flex: 1 1 180px; }
+    .grow { flex: 1 1 175px; }
 
-    h2, h3 { margin: 0 0 10px; font-size: clamp(15px, 1.8vw, 17px); font-weight: 650; }
+    h2, h3 {
+      margin: 0 0 10px;
+      font-size: clamp(15px, 1.8vw, 17px);
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    h3::before {
+      content: "";
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--c), var(--m));
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.75);
+      flex: none;
+    }
 
     input, select, textarea, button {
       background: var(--panel-2);
       color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 11px;
+      border: 1px solid rgba(168, 85, 247, 0.32);
+      border-radius: 12px;
       padding: 10px 12px;
-      font-size: 16px; /* prevents Android/iOS auto-zoom */
+      font-size: 16px;
       min-height: 42px;
       outline: none;
-      transition: border-color 0.15s ease, background 0.15s ease, transform 0.08s ease;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.08s ease, background 0.16s ease;
     }
     @media (min-width: 900px) {
       input, select, textarea, button { font-size: 13.5px; }
     }
     input:focus, select:focus, textarea:focus {
       border-color: var(--border-strong);
-      box-shadow: 0 0 0 3px rgba(147, 51, 234, 0.16);
+      box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.22);
     }
-    textarea { width: 100%; resize: vertical; min-height: 78px; }
+    textarea { width: 100%; resize: vertical; min-height: 80px; }
 
     button {
       cursor: pointer;
-      background: var(--accent-soft);
-      border-color: rgba(168, 85, 247, 0.45);
-      font-weight: 600;
+      background: linear-gradient(135deg, rgba(147, 51, 234, 0.28), rgba(6, 182, 212, 0.18));
+      border-color: rgba(192, 132, 252, 0.45);
+      font-weight: 650;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
       white-space: nowrap;
     }
-    button:hover { background: rgba(147, 51, 234, 0.28); border-color: var(--border-strong); }
+    button:hover {
+      background: linear-gradient(135deg, rgba(147, 51, 234, 0.42), rgba(6, 182, 212, 0.30));
+      border-color: var(--border-strong);
+      box-shadow: 0 6px 20px rgba(147, 51, 234, 0.28);
+    }
     button:active { transform: scale(0.98); }
-    button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; }
+    button.primary {
+      background: linear-gradient(135deg, #9333ea, #ec4899 55%, #06b6d4);
+      background-size: 180% 180%;
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 8px 24px rgba(147, 51, 234, 0.38);
+    }
     button.primary:hover { filter: brightness(1.08); }
-    button.danger { border-color: rgba(239, 68, 68, 0.55); color: #fecaca; background: rgba(239, 68, 68, 0.16); }
-    button.sm { min-height: 34px; padding: 6px 10px; font-size: 12.5px; border-radius: 9px; }
+    button.cyan {
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.28), rgba(16, 185, 129, 0.24));
+      border-color: rgba(34, 211, 238, 0.55);
+      color: #cffafe;
+    }
+    button.danger {
+      border-color: rgba(251, 113, 133, 0.55);
+      color: #ffe4e6;
+      background: linear-gradient(135deg, rgba(225, 29, 72, 0.32), rgba(190, 24, 93, 0.22));
+    }
+    button.sm { min-height: 34px; padding: 6px 11px; font-size: 12.5px; border-radius: 10px; }
 
     .pill {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 4px 10px;
+      gap: 6px;
+      padding: 4px 11px;
       border-radius: 999px;
       font-size: 12px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(168, 85, 247, 0.25);
-      color: var(--muted);
+      font-weight: 600;
+      background: linear-gradient(135deg, rgba(147, 51, 234, 0.24), rgba(6, 182, 212, 0.16));
+      border: 1px solid rgba(192, 132, 252, 0.32);
+      color: #f3e8ff;
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .pill.cyan { border-color: rgba(34, 211, 238, 0.45); color: #a5f3fc; }
+    .pill.pink { border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8; }
+    .pill.ok { border-color: rgba(16, 185, 129, 0.5); color: #a7f3d0; background: rgba(16, 185, 129, 0.16); }
 
     .check {
       display: inline-flex;
@@ -156,64 +217,63 @@
       height: 18px;
       min-height: 18px;
       margin: 0;
-      accent-color: var(--accent);
+      accent-color: var(--c);
+    }
+
+    input[type="range"] {
+      padding: 0;
+      min-height: 28px;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      accent-color: var(--m);
     }
 
     .table-wrap {
       width: 100%;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
-      border-radius: 12px;
-      border: 1px solid rgba(147, 51, 234, 0.16);
+      border-radius: 14px;
+      border: 1px solid rgba(168, 85, 247, 0.22);
+      background: rgba(8, 5, 18, 0.65);
     }
-    table {
-      width: 100%;
-      min-width: 540px;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
+    table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13px; }
     th, td {
       text-align: left;
       padding: 10px 12px;
-      border-bottom: 1px solid rgba(147, 51, 234, 0.14);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
       vertical-align: middle;
     }
     th {
-      color: var(--muted);
-      font-weight: 600;
+      color: #e9d5ff;
+      font-weight: 700;
       font-size: 12px;
-      background: rgba(20, 13, 36, 0.75);
+      background: linear-gradient(90deg, rgba(147, 51, 234, 0.22), rgba(6, 182, 212, 0.12));
     }
+    tr:hover td { background: rgba(168, 85, 247, 0.08); }
     tr:last-child td { border-bottom: none; }
 
     .logs {
-      background: #06040c;
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      background: #05030b;
+      border: 1px solid rgba(6, 182, 212, 0.28);
+      border-radius: 14px;
       padding: 12px;
-      height: clamp(190px, 30vh, 300px);
+      height: clamp(195px, 30vh, 300px);
       overflow: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
-      line-height: 1.5;
+      line-height: 1.55;
     }
-    .log-ACTION { color: #d8b4fe; }
-    .log-INFO { color: #93c5fd; }
+    .log-ACTION { color: #e879f9; }
+    .log-INFO { color: #38bdf8; }
     .log-WARN { color: #fbbf24; }
-    .log-ERROR { color: #f87171; }
+    .log-ERROR { color: #fb7185; }
 
-    .login-shell {
-      min-height: calc(100dvh - 48px);
-      display: grid;
-      place-items: center;
-    }
+    .login-shell { min-height: calc(100dvh - 48px); display: grid; place-items: center; }
     .login-card { width: 100%; max-width: 420px; }
-
     .hidden { display: none !important; }
 
-    @media (max-width: 960px) {
-      .col-7, .col-5 { grid-column: span 12; }
-    }
+    @media (max-width: 960px) { .col-7, .col-5 { grid-column: span 12; } }
     @media (max-width: 540px) {
       .btn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
       .btn-grid button { width: 100%; }
@@ -226,7 +286,7 @@
     <div class="card login-card grid">
       <div>
         <h2>HUKUM Panel Login</h2>
-        <div class="pill">Enter operator credentials</div>
+        <div class="pill cyan">Premium Operator Access</div>
       </div>
       <input id="loginUser" placeholder="Username" autocomplete="username" autocapitalize="none" />
       <input id="loginPass" type="password" placeholder="Password" autocomplete="current-password" />
@@ -239,11 +299,11 @@
     <div class="card topbar">
       <div class="brand">
         <h1>HUKUM VC &amp; Audio</h1>
-        <span id="whoami" class="pill"></span>
-        <span id="quotaPill" class="pill"></span>
+        <span id="whoami" class="pill cyan"></span>
+        <span id="quotaPill" class="pill pink"></span>
       </div>
       <div class="row">
-        <button class="sm" onclick="pollState()">Refresh</button>
+        <button class="sm cyan" onclick="pollState()">Refresh</button>
         <button class="sm danger" onclick="logout()">Logout</button>
       </div>
     </div>
@@ -258,7 +318,7 @@
         </div>
 
         <div class="row btn-grid">
-          <button onclick="vcAction('join')">Join VC</button>
+          <button class="cyan" onclick="vcAction('join')">Join VC</button>
           <button class="danger" onclick="vcAction('leave')">Leave VC</button>
           <button onclick="vcAction('mute')">Mute</button>
           <button onclick="vcAction('unmute')">Unmute</button>
@@ -274,14 +334,14 @@
 
         <div class="row">
           <input id="audioFile" class="grow" type="file" accept="audio/*" />
-          <button onclick="uploadAudio()">Upload</button>
-          <span id="uploadedName" class="pill">none</span>
+          <button class="cyan" onclick="uploadAudio()">Upload</button>
+          <span id="uploadedName" class="pill ok">none</span>
         </div>
 
         <div class="row">
           <label class="check"><input id="loopChk" type="checkbox" /> Loop</label>
           <label class="check grow">
-            Vol <span id="volVal">100%</span>
+            Vol <span id="volVal" class="pill pink">100%</span>
             <input id="volRange" type="range" min="0" max="200" value="100" class="grow" oninput="volVal.textContent = this.value + '%'" />
           </label>
           <button class="primary" onclick="audioCtrl('play')">Join &amp; Play</button>
@@ -304,7 +364,7 @@
 
         <div class="row">
           <label class="check"><input id="stay247" type="checkbox" /> Stay 24/7</label>
-          <button class="sm" onclick="updateStatus(false)">Apply</button>
+          <button class="sm cyan" onclick="updateStatus(false)">Apply</button>
           <button class="sm" onclick="updateStatus(true)">Clear</button>
         </div>
 
@@ -319,7 +379,7 @@
       <div id="usersCard" class="card col-12 hidden grid">
         <div class="row" style="justify-content:space-between;">
           <h3 style="margin:0;">Resellers &amp; Users Quota</h3>
-          <span class="pill">Inline Bot Limit</span>
+          <span class="pill cyan">Inline Bot Limit</span>
         </div>
         <div class="row">
           <input id="newUName" class="grow" placeholder="Username" />
@@ -334,13 +394,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr>
-                <th>User</th>
-                <th>Role</th>
-                <th>Used / Assigned</th>
-                <th>Bot Limit</th>
-                <th>Action</th>
-              </tr>
+              <tr><th>User</th><th>Role</th><th>Used / Assigned</th><th>Bot Limit</th><th>Action</th></tr>
             </thead>
             <tbody id="usersBody"></tbody>
           </table>
@@ -461,8 +515,8 @@ async function pollState() {
   accBody.innerHTML = (d.accounts || []).map(a => `
     <tr>
       <td>${esc(a.username)}</td>
-      <td>${esc(a.vc_name || "-")}</td>
-      <td><span class="pill">${esc(a.presence || "online")}</span></td>
+      <td><span class="pill cyan">${esc(a.vc_name || "-")}</span></td>
+      <td><span class="pill ok">${esc(a.presence || "online")}</span></td>
       <td>${esc(a.assigned_to || "-")}</td>
       <td><button class="sm danger" onclick="delAcc('${esc(a.id)}')">Remove</button></td>
     </tr>
@@ -495,14 +549,8 @@ async function audioCtrl(action) {
   await fetch("/api/audio/control", {
     method: "POST", headers: headers(),
     body: JSON.stringify({
-      action,
-      target: targetSelect.value,
-      server_id: serverSelect.value,
-      vc_id: vcSelect.value,
-      source_mode: sourceMode.value,
-      yt_url: ytUrl.value,
-      loop: loopChk.checked,
-      volume: Number(volRange.value),
+      action, target: targetSelect.value, server_id: serverSelect.value, vc_id: vcSelect.value,
+      source_mode: sourceMode.value, yt_url: ytUrl.value, loop: loopChk.checked, volume: Number(volRange.value),
     })
   });
   pollState();
@@ -512,12 +560,8 @@ async function updateStatus(clear_status) {
   await fetch("/api/status/update", {
     method: "POST", headers: headers(),
     body: JSON.stringify({
-      target: targetSelect.value,
-      presence: presenceSel.value,
-      custom_emoji: statusEmoji.value,
-      custom_status: statusText.value,
-      stay_247: stay247.checked,
-      clear_status
+      target: targetSelect.value, presence: presenceSel.value, custom_emoji: statusEmoji.value,
+      custom_status: statusText.value, stay_247: stay247.checked, clear_status
     })
   });
   pollState();
@@ -527,26 +571,22 @@ async function addAccounts() {
   const lines = rawTokens.value.split("\n").map(s => s.trim()).filter(Boolean);
   if (!lines.length) return;
   const res = await fetch("/api/accounts", {
-    method: "POST", headers: headers(),
-    body: JSON.stringify({ raw_lines: lines, assign_to: assignUser.value })
+    method: "POST", headers: headers(), body: JSON.stringify({ raw_lines: lines, assign_to: assignUser.value })
   });
   const data = await res.json();
   if (!res.ok) alert(data.error || "Failed to add accounts");
   rawTokens.value = "";
-  pollState();
-  loadUsers();
+  pollState(); loadUsers();
 }
 
 async function delAcc(id) {
   await fetch(`/api/accounts/${encodeURIComponent(id)}`, { method: "DELETE", headers: headers() });
-  pollState();
-  loadUsers();
+  pollState(); loadUsers();
 }
 
 async function clearAccounts() {
   await fetch("/api/accounts/clear", { method: "POST", headers: headers() });
-  pollState();
-  loadUsers();
+  pollState(); loadUsers();
 }
 
 async function loadUsers() {
@@ -561,13 +601,13 @@ async function loadUsers() {
     return `
       <tr>
         <td>${esc(u.username)}</td>
-        <td><span class="pill">${esc(u.role)}</span></td>
+        <td><span class="pill ${u.role === "reseller" ? "pink" : "cyan"}">${esc(u.role)}</span></td>
         <td>${used}</td>
         <td>
           ${isAdmin ? "∞" : `
             <div class="row">
               <input id="${safeId}" type="number" min="0" value="${limit}" style="width:82px;min-height:34px;padding:6px 8px;" />
-              <button class="sm" onclick="setQuota('${esc(u.username)}', '${safeId}')">Save</button>
+              <button class="sm cyan" onclick="setQuota('${esc(u.username)}', '${safeId}')">Save</button>
             </div>
           `}
         </td>
@@ -584,8 +624,7 @@ async function setQuota(username, inputId) {
   });
   const data = await res.json();
   if (!res.ok) { alert(data.error || "Failed to update bot limit"); return; }
-  loadUsers();
-  pollState();
+  loadUsers(); pollState();
 }
 
 async function createUser() {
