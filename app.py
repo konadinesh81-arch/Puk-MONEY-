@@ -734,14 +734,14 @@ def update_quota(username):
         t_role = target.get("role")
         if actor_role == "admin" and t_role == "reseller":
             if quota < reseller_used_bots(username):
-                return jsonify({"error": "Quota below owned bots"}), 400
+                return jsonify({"error": "Quota below currently owned bots"}), 400
             other_caps = sum(int(u.get("max_bots", 0) or 0) for n, u in USERS.items() if n != username and u.get("role") == "reseller")
             if other_caps + quota > MAX_TOTAL_BOTS:
                 return jsonify({"error": f"Exceeds global limit ({MAX_TOTAL_BOTS})"}), 400
             target["max_bots"] = quota
         elif t_role == "user" and (actor_role == "admin" or target.get("owner") == actor_name):
             if quota < user_assigned_bots_count(username):
-                return jsonify({"error": "Quota below assigned bots"}), 400
+                return jsonify({"error": "Quota below currently assigned bots"}), 400
             owner = target.get("owner")
             if owner in USERS and USERS[owner].get("role") == "reseller":
                 cap = int(USERS[owner].get("max_bots", 0) or 0)
@@ -751,6 +751,7 @@ def update_quota(username):
         else:
             return jsonify({"error": "Forbidden"}), 403
         save_json_file(USERS_FILE, USERS)
+    add_log("ACTION", f"'{actor_name}' updated bot limit for '{username}' to {quota}.")
     return jsonify({"ok": True})
 
 
