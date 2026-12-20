@@ -25,7 +25,7 @@ ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
 VARS_FILE = os.path.join(DATA_DIR, "variables.json")
 
 DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "HUKUM")
-DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS", "HUKUM143")
+DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS") or secrets.token_urlsafe(12)
 MAX_TOTAL_BOTS = int(os.getenv("MAX_TOTAL_BOTS", "100"))
 CREATABLE_ROLES = ("reseller", "user")
 
@@ -123,6 +123,7 @@ def init_persistence():
     global USERS, ACCOUNTS, VARIABLES
     loaded_users = load_json_file(USERS_FILE, {})
     if not loaded_users:
+        generated = not bool(os.getenv("DASHBOARD_PASS"))
         loaded_users = {
             DEFAULT_ADMIN_USER: {
                 "username": DEFAULT_ADMIN_USER,
@@ -131,6 +132,8 @@ def init_persistence():
             }
         }
         save_json_file(USERS_FILE, loaded_users)
+        if generated:
+            print(f"[SETUP] First-run admin created -> user: {DEFAULT_ADMIN_USER} | pass: {DEFAULT_ADMIN_PASS}")
     USERS = loaded_users
     ACCOUNTS = load_json_file(ACCOUNTS_FILE, [])
     VARIABLES = load_json_file(VARS_FILE, {})
