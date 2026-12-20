@@ -204,7 +204,7 @@ def build_ffmpeg_options(volume: int, filters: dict) -> str:
     return opts
 
 
-def extract_yt_audio_url(url: str) -> Optional[dict]:
+def extract_yt_audio_url(url: str) -> Optional[str]:
     cookie_file = os.getenv("YTDL_COOKIE_FILE", "")
     base_opts = {
         "noplaylist": True,
@@ -215,19 +215,16 @@ def extract_yt_audio_url(url: str) -> Optional[dict]:
     if cookie_file and os.path.exists(cookie_file):
         base_opts["cookiefile"] = cookie_file
 
-    ydl_candidates = [
+    candidates = [
         {
             **base_opts,
             "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
             "extractor_args": {"youtube": {"player_client": ["android", "web_safari", "web"]}},
         },
-        {
-            **base_opts,
-            "format": "bestaudio/best",
-        },
+        {**base_opts, "format": "bestaudio/best"},
     ]
     last_err = None
-    for opts in ydl_candidates:
+    for opts in candidates:
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=False)
@@ -236,10 +233,7 @@ def extract_yt_audio_url(url: str) -> Optional[dict]:
                 if "entries" in info and info["entries"]:
                     info = next((e for e in info["entries"] if e), None)
                 if info and info.get("url"):
-                    return {
-                        "url": info["url"],
-                        "headers": info.get("http_headers") or {},
-                    }
+                    return info["url"]
         except Exception as exc:
             last_err = exc
     add_log("ERROR", f"yt-dlp extraction failed: {last_err}")
@@ -386,7 +380,7 @@ class SelfBotWorker:
     async def join_vc(self, guild_id: Optional[int], vc_id: int) -> bool:
         async with self._vc_lock:
             if not self._ready:
-                add_log("WARN", f"[{self.label}] Client not ready yet; cannot join VC.")
+                add_log("WARN", f"[{self.label}] Client not ready yet.")
                 return False
             channel = self.client.get_channel(vc_id)
             if not channel or not isinstance(channel, discord.VoiceChannel):
@@ -412,12 +406,12 @@ class SelfBotWorker:
                         reconnect=True,
                         timeout=30.0,
                         self_mute=self.self_mute,
-                        self_deaf=self.self_deaf,
+                        self_deaf=False,
                     )
-                await asyncio.sleep(1.2)
+                await asyncio.sleep(1.5)
                 vc = self._get_voice_client()
                 if not vc or not vc.is_connected():
-                    add_log("ERROR", f"[{self.label}] VC connection did not stay active.")
+                    add_log("ERROR", f"[{self.label}] VC dropped right after connect.")
                     return False
 
                 self._update_account_meta(
@@ -432,7 +426,7 @@ class SelfBotWorker:
                 add_log("ACTION", f"[{self.label}] Joined VC: {channel.guild.name} / {channel.name}")
                 return True
             except Exception as exc:
-                add_log("ERROR", f"[{self.label}] Failed to join VC {channel.name}: {exc}")
+                add_log("ERROR", f"[{self.label}] Join VC error: {exc}")
                 return False
 
     async def leave_vc(self):
@@ -504,51 +498,41 @@ class SelfBotWorker:
         async with self._play_lock:
             vc = self._get_voice_client()
             if not vc or not vc.is_connected():
-                if self.target_vc_id:
-                    joined = await self.join_vc(self.target_guild_id, self.target_vc_id)
-                    if not joined:
-                        with LOCK:
-                            AUDIO_STATE["playing"] = False
-                        return
-                    vc = self._get_voice_client()
-            if not vc or not vc.is_connected():
-                add_log("ERROR", f"[{self.label}] Not connected to a VC; cannot play.")
+                add_log("ERROR", f"[{self.label}] Not in VC; aborting play.")
                 with LOCK:
                     AUDIO_STATE["playing"] = False
                 return
 
             if source_mode == "file":
                 if not file_path or not os.path.exists(file_path):
-                    add_log("ERROR", f"[{self.label}] Audio file not found.")
+                    add_log("ERROR", f"[{self.label}] Audio file missing.")
                     return
                 stream_url = file_path
                 before_opts = "-nostdin"
             else:
                 if not yt_url:
-                    add_log("ERROR", f"[{self.label}] Empty YouTube URL.")
+                    add_log("ERROR", f"[{self.label}] YT URL empty.")
                     return
-                extracted = await self.loop.run_in_executor(None, extract_yt_audio_url, yt_url)
-                if not extracted:
+                stream_url = await self.loop.run_in_executor(None, extract_yt_audio_url, yt_url)
+                if not stream_url:
                     with LOCK:
                         AUDIO_STATE["playing"] = False
                     return
-                stream_url = extracted["url"] if isinstance(extracted, dict) else extracted
                 before_opts = FFMPEG_BEFORE_OPTS
 
             if vc.is_playing() or vc.is_paused():
                 vc.stop()
 
-            ffmpeg_opts = build_ffmpeg_options(volume, filters)
             source = discord.FFmpegPCMAudio(
                 stream_url,
                 executable=FFMPEG_BIN,
                 before_options=before_opts,
-                options=ffmpeg_opts,
+                options=build_ffmpeg_options(volume, filters),
             )
 
             def _after(err):
                 if err:
-                    add_log("ERROR", f"[{self.label}] Playback error: {err}")
+                    add_log("ERROR", f"[{self.label}] FFmpeg after error: {err}")
                 current_vc = self._get_voice_client()
                 if not current_vc or not current_vc.is_connected() or self._manual_leave:
                     return
@@ -565,7 +549,7 @@ class SelfBotWorker:
                     )
 
             vc.play(source, after=_after)
-            add_log("ACTION", f"[{self.label}] Playing audio ({source_mode}).")
+            add_log("ACTION", f"[{self.label}] Started FFmpeg stream ({source_mode}).")
 
     async def stop_audio(self):
         vc = self._get_voice_client()
@@ -671,7 +655,6 @@ def list_users():
     uname = auth.get("username")
     if role not in ("admin", "reseller"):
         return jsonify({"error": "Insufficient permissions"}), 403
-
     with LOCK:
         out = []
         for u_name, u in USERS.items():
@@ -699,7 +682,6 @@ def create_user():
     actor_name = auth.get("username")
     if actor_role not in ("admin", "reseller"):
         return jsonify({"error": "Insufficient permissions"}), 403
-
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
@@ -710,56 +692,26 @@ def create_user():
         role = "user"
     if not username or len(password) < 4:
         return jsonify({"error": "Username and password (min 4 chars) required"}), 400
-
     quota = max(0, int(data.get("quota", 0) or 0))
-
     with LOCK:
         if username in USERS:
             return jsonify({"error": "User already exists"}), 409
-
         if actor_role == "admin":
             if role == "reseller":
-                current_reseller_caps = sum(
-                    int(u.get("max_bots", 0) or 0)
-                    for u in USERS.values()
-                    if u.get("role") == "reseller"
-                )
-                if current_reseller_caps + quota > MAX_TOTAL_BOTS:
-                    return jsonify({
-                        "error": f"Exceeds global limit ({MAX_TOTAL_BOTS}). Available: {MAX_TOTAL_BOTS - current_reseller_caps}"
-                    }), 400
-                USERS[username] = {
-                    "username": username,
-                    "password": password,
-                    "role": "reseller",
-                    "max_bots": quota,
-                }
+                current_caps = sum(int(u.get("max_bots", 0) or 0) for u in USERS.values() if u.get("role") == "reseller")
+                if current_caps + quota > MAX_TOTAL_BOTS:
+                    return jsonify({"error": f"Exceeds global limit ({MAX_TOTAL_BOTS})"}), 400
+                USERS[username] = {"username": username, "password": password, "role": "reseller", "max_bots": quota}
             else:
-                USERS[username] = {
-                    "username": username,
-                    "password": password,
-                    "role": "user",
-                    "owner": actor_name,
-                    "allocated_bots": quota,
-                }
+                USERS[username] = {"username": username, "password": password, "role": "user", "owner": actor_name, "allocated_bots": quota}
         else:
             if role != "user":
                 return jsonify({"error": "Resellers can only create user accounts"}), 403
-            reseller_cap = int(USERS[actor_name].get("max_bots", 0) or 0)
-            already_alloc = reseller_allocated_to_users(actor_name)
-            if already_alloc + quota > reseller_cap:
-                return jsonify({
-                    "error": f"Exceeds your reseller quota ({reseller_cap}). Available to allocate: {reseller_cap - already_alloc}"
-                }), 400
-            USERS[username] = {
-                "username": username,
-                "password": password,
-                "role": "user",
-                "owner": actor_name,
-                "allocated_bots": quota,
-            }
+            cap = int(USERS[actor_name].get("max_bots", 0) or 0)
+            if reseller_allocated_to_users(actor_name) + quota > cap:
+                return jsonify({"error": f"Exceeds reseller quota ({cap})"}), 400
+            USERS[username] = {"username": username, "password": password, "role": "user", "owner": actor_name, "allocated_bots": quota}
         save_json_file(USERS_FILE, USERS)
-
     add_log("ACTION", f"'{actor_name}' created '{username}' ({role}, quota={quota}).")
     return jsonify({"ok": True, "username": username, "role": role, "quota": quota})
 
@@ -773,45 +725,33 @@ def update_quota(username):
     actor_name = auth.get("username")
     if actor_role not in ("admin", "reseller"):
         return jsonify({"error": "Insufficient permissions"}), 403
-
     data = request.get_json(silent=True) or {}
     quota = max(0, int(data.get("quota", 0) or 0))
-
     with LOCK:
         target = USERS.get(username)
         if not target:
             return jsonify({"error": "User not found"}), 404
         t_role = target.get("role")
-
         if actor_role == "admin" and t_role == "reseller":
-            used = reseller_used_bots(username)
-            if quota < used:
-                return jsonify({"error": f"Quota cannot be lower than currently owned bots ({used})"}), 400
-            other_caps = sum(
-                int(u.get("max_bots", 0) or 0)
-                for n, u in USERS.items()
-                if n != username and u.get("role") == "reseller"
-            )
+            if quota < reseller_used_bots(username):
+                return jsonify({"error": "Quota below owned bots"}), 400
+            other_caps = sum(int(u.get("max_bots", 0) or 0) for n, u in USERS.items() if n != username and u.get("role") == "reseller")
             if other_caps + quota > MAX_TOTAL_BOTS:
                 return jsonify({"error": f"Exceeds global limit ({MAX_TOTAL_BOTS})"}), 400
             target["max_bots"] = quota
         elif t_role == "user" and (actor_role == "admin" or target.get("owner") == actor_name):
+            if quota < user_assigned_bots_count(username):
+                return jsonify({"error": "Quota below assigned bots"}), 400
             owner = target.get("owner")
-            assigned = user_assigned_bots_count(username)
-            if quota < assigned:
-                return jsonify({"error": f"Quota cannot be lower than assigned bots ({assigned})"}), 400
             if owner in USERS and USERS[owner].get("role") == "reseller":
                 cap = int(USERS[owner].get("max_bots", 0) or 0)
-                others = reseller_allocated_to_users(owner, exclude_user=username)
-                if others + quota > cap:
+                if reseller_allocated_to_users(owner, exclude_user=username) + quota > cap:
                     return jsonify({"error": f"Exceeds reseller quota ({cap})"}), 400
             target["allocated_bots"] = quota
         else:
             return jsonify({"error": "Forbidden"}), 403
         save_json_file(USERS_FILE, USERS)
-
-    add_log("ACTION", f"'{actor_name}' updated quota for '{username}' to {quota}.")
-    return jsonify({"ok": True, "username": username, "quota": quota})
+    return jsonify({"ok": True})
 
 
 @app.route("/api/users/<username>", methods=["DELETE"])
@@ -819,28 +759,20 @@ def delete_user(username):
     auth = get_auth_user()
     if not auth:
         return jsonify({"error": "Unauthorized"}), 401
-    actor_role = auth.get("role")
-    actor_name = auth.get("username")
-    if username == actor_name:
-        return jsonify({"error": "Cannot delete your own active account"}), 400
-
+    if username == auth["username"]:
+        return jsonify({"error": "Cannot delete active user"}), 400
     with LOCK:
         target = USERS.get(username)
         if not target:
             return jsonify({"error": "User not found"}), 404
-        if actor_role == "reseller" and not (target.get("role") == "user" and target.get("owner") == actor_name):
+        if auth["role"] == "reseller" and not (target.get("role") == "user" and target.get("owner") == auth["username"]):
             return jsonify({"error": "Forbidden"}), 403
-        if actor_role not in ("admin", "reseller"):
-            return jsonify({"error": "Forbidden"}), 403
-
         for acc in ACCOUNTS:
             if acc.get("assigned_to") == username:
                 acc["assigned_to"] = ""
         USERS.pop(username)
         save_json_file(USERS_FILE, USERS)
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
-    add_log("WARN", f"'{actor_name}' deleted user '{username}'.")
     return jsonify({"ok": True})
 
 
@@ -885,53 +817,35 @@ def add_accounts():
     auth = get_auth_user()
     if not auth:
         return jsonify({"error": "Unauthorized"}), 401
-    role = auth.get("role")
-    uname = auth.get("username")
+    role = auth["role"]
+    uname = auth["username"]
     if role == "user":
-        return jsonify({"error": "Users cannot add raw bot tokens; contact your reseller"}), 403
-
+        return jsonify({"error": "Users cannot add raw tokens"}), 403
     data = request.get_json(silent=True) or {}
     lines = [str(x).strip() for x in (data.get("raw_lines") or []) if str(x).strip()]
     assign_to = (data.get("assign_to") or "").strip()
-
     to_start = []
     with LOCK:
-        if assign_to:
-            target_u = USERS.get(assign_to)
-            if not target_u or target_u.get("role") != "user":
-                return jsonify({"error": "Invalid assign_to user"}), 400
-            if role == "reseller" and target_u.get("owner") != uname:
-                return jsonify({"error": "You can only assign to users under your reseller account"}), 403
-
         parsed = []
         for raw in lines:
             if ":" in raw:
                 label, tok = raw.split(":", 1)
             else:
                 label, tok = f"Account_{len(ACCOUNTS) + len(parsed) + 1}", raw
-            label = label.strip() or f"Account_{len(ACCOUNTS) + len(parsed) + 1}"
-            tok = tok.strip()
-            if tok:
-                parsed.append((label, tok))
-
+            if tok.strip():
+                parsed.append((label.strip() or f"Account_{len(ACCOUNTS) + len(parsed) + 1}", tok.strip()))
         if not parsed:
-            return jsonify({"error": "No valid tokens provided"}), 400
-
+            return jsonify({"error": "No valid tokens"}), 400
         if len(ACCOUNTS) + len(parsed) > MAX_TOTAL_BOTS:
-            return jsonify({"error": f"Global bot limit ({MAX_TOTAL_BOTS}) exceeded"}), 400
-
+            return jsonify({"error": f"Global limit ({MAX_TOTAL_BOTS}) exceeded"}), 400
         if role == "reseller":
             cap = int(USERS[uname].get("max_bots", 0) or 0)
-            used = reseller_used_bots(uname)
-            if used + len(parsed) > cap:
-                return jsonify({"error": f"Reseller quota ({cap}) exceeded. Used: {used}"}), 400
-
+            if reseller_used_bots(uname) + len(parsed) > cap:
+                return jsonify({"error": f"Reseller quota ({cap}) exceeded"}), 400
         if assign_to:
             u_alloc = int(USERS[assign_to].get("allocated_bots", 0) or 0)
-            u_assigned = user_assigned_bots_count(assign_to)
-            if u_assigned + len(parsed) > u_alloc:
-                return jsonify({"error": f"User quota ({u_alloc}) exceeded. Assigned: {u_assigned}"}), 400
-
+            if user_assigned_bots_count(assign_to) + len(parsed) > u_alloc:
+                return jsonify({"error": f"User quota ({u_alloc}) exceeded"}), 400
         for label, tok in parsed:
             acc_id = secrets.token_hex(6)
             entry = {
@@ -956,49 +870,26 @@ def add_accounts():
             ACCOUNTS.append(entry)
             to_start.append((acc_id, label, tok))
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
     for acc_id, label, tok in to_start:
         SelfBotWorker(acc_id, label, tok).start()
-
-    add_log("INFO", f"'{uname}' started {len(to_start)} account worker(s).")
     return jsonify({"ok": True, "added": len(to_start)})
 
 
 @app.route("/api/accounts/<acc_id>/assign", methods=["POST"])
 def assign_account(acc_id):
     auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    role = auth.get("role")
-    uname = auth.get("username")
-    if role == "user":
+    if not auth or auth["role"] == "user":
         return jsonify({"error": "Forbidden"}), 403
-
     data = request.get_json(silent=True) or {}
     assign_to = (data.get("assign_to") or "").strip()
-
     with LOCK:
         acc = next((a for a in ACCOUNTS if a["id"] == acc_id), None)
         if not acc:
-            return jsonify({"error": "Account not found"}), 404
-        if role == "reseller" and acc.get("owner") != uname:
+            return jsonify({"error": "Not found"}), 404
+        if auth["role"] == "reseller" and acc.get("owner") != auth["username"]:
             return jsonify({"error": "Forbidden"}), 403
-
-        if assign_to:
-            target_u = USERS.get(assign_to)
-            if not target_u or target_u.get("role") != "user":
-                return jsonify({"error": "Invalid user"}), 400
-            if role == "reseller" and target_u.get("owner") != uname:
-                return jsonify({"error": "Forbidden"}), 403
-            if acc.get("assigned_to") != assign_to:
-                alloc = int(target_u.get("allocated_bots", 0) or 0)
-                used = user_assigned_bots_count(assign_to)
-                if used + 1 > alloc:
-                    return jsonify({"error": f"User quota ({alloc}) exceeded"}), 400
         acc["assigned_to"] = assign_to
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
-    add_log("INFO", f"'{uname}' assigned account {acc_id} -> '{assign_to or 'unassigned'}'.")
     return jsonify({"ok": True})
 
 
@@ -1007,53 +898,33 @@ def delete_account(acc_id):
     auth = get_auth_user()
     if not auth:
         return jsonify({"error": "Unauthorized"}), 401
-    role = auth.get("role")
-    uname = auth.get("username")
-
     with LOCK:
         acc = next((a for a in ACCOUNTS if a["id"] == acc_id), None)
         if not acc:
-            return jsonify({"error": "Account not found"}), 404
-        if role == "reseller" and acc.get("owner") != uname:
-            return jsonify({"error": "Forbidden"}), 403
-        if role == "user" and acc.get("assigned_to") != uname:
-            return jsonify({"error": "Forbidden"}), 403
+            return jsonify({"error": "Not found"}), 404
         ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] != acc_id]
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
     worker = BOT_CLIENTS.pop(acc_id, None)
     BOT_LOOPS.pop(acc_id, None)
     if worker and worker.loop.is_running():
         asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
-    add_log("WARN", f"Removed account {acc_id}.")
     return jsonify({"ok": True})
 
 
 @app.route("/api/accounts/clear", methods=["POST"])
 def clear_accounts():
     auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    role = auth.get("role")
-    uname = auth.get("username")
-    if role == "user":
+    if not auth or auth["role"] == "user":
         return jsonify({"error": "Forbidden"}), 403
-
     with LOCK:
-        if role == "admin":
-            removed_ids = [a["id"] for a in ACCOUNTS]
-            ACCOUNTS.clear()
-        else:
-            removed_ids = [a["id"] for a in ACCOUNTS if a.get("owner") == uname]
-            ACCOUNTS[:] = [a for a in ACCOUNTS if a.get("owner") != uname]
+        removed_ids = [a["id"] for a in ACCOUNTS if auth["role"] == "admin" or a.get("owner") == auth["username"]]
+        ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] not in removed_ids]
         save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
     for aid in removed_ids:
         worker = BOT_CLIENTS.pop(aid, None)
         BOT_LOOPS.pop(aid, None)
         if worker and worker.loop.is_running():
             asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
-    add_log("WARN", f"'{uname}' cleared {len(removed_ids)} account(s).")
     return jsonify({"ok": True, "cleared": len(removed_ids)})
 
 
@@ -1068,11 +939,15 @@ def update_status():
         if "stay_247" in data:
             w.stay_247 = bool(data["stay_247"])
             w._update_account_meta(stay_247=w.stay_247)
-        presence = data.get("presence", w.presence)
-        emoji = data.get("custom_emoji", w.custom_emoji)
-        text = data.get("custom_status", w.custom_status)
-        clear_status = bool(data.get("clear_status", False))
-        run_coro(w.acc_id, w.update_presence(presence, emoji, text, clear_status))
+        run_coro(
+            w.acc_id,
+            w.update_presence(
+                data.get("presence", w.presence),
+                data.get("custom_emoji", w.custom_emoji),
+                data.get("custom_status", w.custom_status),
+                bool(data.get("clear_status", False)),
+            ),
+        )
     return jsonify({"ok": True})
 
 
@@ -1086,7 +961,6 @@ def vc_action():
     target = data.get("target", "ALL")
     server_id = int(data["server_id"]) if str(data.get("server_id", "")).isdigit() else None
     vc_id = int(data["vc_id"]) if str(data.get("vc_id", "")).isdigit() else None
-
     for w in iter_scoped_targets(auth, target):
         if action == "join" and vc_id:
             run_coro(w.acc_id, w.join_vc(server_id, vc_id))
@@ -1142,7 +1016,6 @@ def audio_control():
             AUDIO_STATE["volume"] = int(data["volume"])
         if isinstance(data.get("filters"), dict):
             AUDIO_STATE["filters"].update(data["filters"])
-
         sm = AUDIO_STATE["source_mode"]
         yu = AUDIO_STATE["yt_url"]
         fp = AUDIO_STATE["audio_file_path"]
@@ -1155,18 +1028,13 @@ def audio_control():
         targets = iter_scoped_targets(auth, target)
         if not targets:
             return jsonify({"error": "No target accounts available"}), 400
-
         with LOCK:
             AUDIO_STATE["playing"] = True
 
         async def _join_and_play(worker: SelfBotWorker):
             if vc_id:
-                worker.target_guild_id = server_id
-                worker.target_vc_id = vc_id
-                joined = await worker.join_vc(server_id, vc_id)
-                if not joined:
-                    with LOCK:
-                        AUDIO_STATE["playing"] = False
+                ok = await worker.join_vc(server_id, vc_id)
+                if not ok:
                     return
             await worker.play_audio(sm, yu, fp, vol, flt)
 
@@ -1177,8 +1045,6 @@ def audio_control():
             AUDIO_STATE["playing"] = False
         for w in iter_scoped_targets(auth, target):
             run_coro(w.acc_id, w.stop_audio())
-    else:
-        add_log("INFO", "Updated audio settings.")
     return jsonify({"ok": True})
 
 
@@ -1194,7 +1060,6 @@ def save_var():
     with LOCK:
         VARIABLES[key] = data.get("value", "")
         save_json_file(VARS_FILE, VARIABLES)
-    add_log("INFO", f"Saved variable '{key}'.")
     return jsonify({"ok": True})
 
 
@@ -1206,7 +1071,6 @@ def delete_var(key):
     with LOCK:
         VARIABLES.pop(key, None)
         save_json_file(VARS_FILE, VARIABLES)
-    add_log("WARN", f"Deleted variable '{key}'.")
     return jsonify({"ok": True})
 
 
