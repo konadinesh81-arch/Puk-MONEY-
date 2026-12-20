@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HUKUM VC & Audio Panel</title>
+  <title>HUKUM SELF BOTS DASHBOARD </title>
   <style>
     :root {
       --bg: #040308;
@@ -13,8 +13,6 @@
       --accent-soft: rgba(147, 51, 234, 0.16);
       --text: #f5f3ff;
       --muted: #a78bfa;
-      --ok: #22c55e;
-      --warn: #f59e0b;
       --err: #ef4444;
     }
     * { box-sizing: border-box; font-family: Inter, system-ui, sans-serif; }
@@ -73,8 +71,8 @@
   <div id="loginBox" class="card" style="max-width:400px;margin:80px auto;">
     <h2>HUKUM Panel Login</h2>
     <div class="grid">
-      <input id="loginUser" placeholder="Username" value="HUKUM" />
-      <input id="loginPass" type="password" placeholder="Password" value="HUKUM143" />
+      <input id="loginUser" placeholder="Username" autocomplete="username" />
+      <input id="loginPass" type="password" placeholder="Password" autocomplete="current-password" />
       <button class="primary" onclick="login()">Login</button>
       <div id="loginErr" class="log-ERROR"></div>
     </div>
