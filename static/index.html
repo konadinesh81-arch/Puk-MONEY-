@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>HUKUM // Self-Bot Command Bento</title>
+  <title>HUKUM // Official Bot Command Bento</title>
   <style>
     :root {
       --bg: #040308;
@@ -16,9 +16,6 @@
       --purple: #9333ea;
       --pink: #ec4899;
       --cyan: #06b6d4;
-      --ok: #10b981;
-      --warn: #f59e0b;
-      --err: #ef4444;
     }
 
     * { box-sizing: border-box; }
@@ -38,7 +35,6 @@
 
     .hidden { display: none !important; }
 
-    /* Login View */
     .login-wrap {
       min-height: 100dvh;
       display: grid;
@@ -66,7 +62,6 @@
     }
     .muted { color: var(--muted); font-size: 0.9rem; }
 
-    /* Topbar */
     .topbar {
       position: sticky;
       top: 0;
@@ -101,7 +96,6 @@
     }
     .pill-pink { border-color: rgba(236, 72, 153, 0.45); }
 
-    /* Bento Grid */
     .container {
       max-width: 1440px;
       margin: 0 auto;
@@ -132,12 +126,11 @@
       gap: 8px;
     }
 
-    /* Controls */
     label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
     input, select, textarea {
       width: 100%;
       min-height: 42px;
-      font-size: 16px; /* Prevents Android/iOS auto-zoom */
+      font-size: 16px;
       padding: 10px 12px;
       border-radius: 12px;
       border: 1px solid rgba(147, 51, 234, 0.32);
@@ -170,9 +163,7 @@
       font-weight: 700;
       font-size: 0.9rem;
       cursor: pointer;
-      transition: transform 0.12s ease, opacity 0.15s ease;
     }
-    button:active { transform: scale(0.98); }
     button.secondary {
       background: rgba(6, 182, 212, 0.16);
       border-color: rgba(6, 182, 212, 0.45);
@@ -195,15 +186,20 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
+    .invite-link {
+      color: #67e8f9;
+      text-decoration: underline;
+      word-break: break-all;
+      font-size: 0.82rem;
+    }
 
-    /* Tables */
     .table-wrap {
       width: 100%;
       overflow-x: auto;
       border-radius: 12px;
       border: 1px solid rgba(147, 51, 234, 0.22);
     }
-    table { width: 100%; border-collapse: collapse; min-width: 640px; font-size: 0.88rem; }
+    table { width: 100%; border-collapse: collapse; min-width: 760px; font-size: 0.88rem; }
     th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid rgba(147, 51, 234, 0.16); }
     th { background: rgba(25, 18, 44, 0.9); color: #e9d5ff; font-weight: 700; }
     .badge {
@@ -218,7 +214,6 @@
     .badge.err { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
     .badge.warn { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
 
-    /* Console */
     .console {
       height: 260px;
       overflow-y: auto;
@@ -242,11 +237,10 @@
   </style>
 </head>
 <body>
-  <!-- LOGIN VIEW -->
   <div id="loginView" class="login-wrap">
     <form id="loginForm" class="login-card">
       <h1 class="brand-title">HUKUM // BENTO</h1>
-      <p class="muted">Multi-tenant Discord self-bot &amp; audio command dashboard.</p>
+      <p class="muted">Official Discord bot fleet, voice routing &amp; audio dashboard.</p>
       <div class="field">
         <label for="loginUser">Username</label>
         <input id="loginUser" name="username" type="text" autocomplete="username" required />
@@ -260,7 +254,6 @@
     </form>
   </div>
 
-  <!-- DASHBOARD VIEW -->
   <div id="dashView" class="hidden">
     <header class="topbar">
       <div class="topbar-left">
@@ -275,32 +268,33 @@
     </header>
 
     <main class="container">
-      <!-- SERVER INVITE JOINER -->
       <section class="card">
-        <h2 class="card-title">Server Invite Joiner</h2>
+        <h2 class="card-title">OAuth2 Bot Invites</h2>
+        <p class="muted" style="margin:0 0 10px;">
+          Official Discord bots cannot accept invite links directly. Pick a bot below to copy or open its OAuth2 authorize URL.
+        </p>
         <div class="row">
           <div>
-            <label for="inviteTarget">Target Account</label>
-            <select id="inviteTarget" class="target-select"></select>
+            <label for="inviteBotSelect">Bot Account</label>
+            <select id="inviteBotSelect"></select>
           </div>
           <div>
-            <label for="inviteInput">Invite Link or Code</label>
-            <input id="inviteInput" type="text" placeholder="discord.gg/code or code" />
+            <label for="inviteUrlOut">Authorize URL</label>
+            <input id="inviteUrlOut" type="text" readonly placeholder="Select an online bot" />
           </div>
         </div>
         <div class="btn-grid">
-          <button id="joinTargetBtn" type="button">Join Target</button>
-          <button id="joinAllBtn" class="secondary" type="button">Join All</button>
+          <button id="copyInviteBtn" type="button">Copy Invite URL</button>
+          <button id="openInviteBtn" class="secondary" type="button">Open in New Tab</button>
         </div>
         <div id="inviteFeedback" class="feedback hidden"></div>
       </section>
 
-      <!-- VOICE & AUDIO ROUTING -->
       <section class="card">
         <h2 class="card-title">Voice &amp; Audio Routing</h2>
         <div class="row">
           <div>
-            <label for="vcTarget">Target Account</label>
+            <label for="vcTarget">Target Bot</label>
             <select id="vcTarget" class="target-select"></select>
           </div>
           <div>
@@ -311,8 +305,8 @@
         <div class="btn-grid">
           <button id="vcJoinBtn" type="button">Join VC</button>
           <button id="vcLeaveBtn" class="danger" type="button">Leave VC</button>
-          <button id="vcMuteBtn" class="secondary" type="button">Mute / Unmute</button>
-          <button id="vcDeafBtn" class="secondary" type="button">Deafen / Undeafen</button>
+          <button id="vcMuteBtn" class="secondary" type="button">Mute</button>
+          <button id="vcUnmuteBtn" class="secondary" type="button">Unmute</button>
         </div>
         <hr style="border:0;border-top:1px solid rgba(147,51,234,0.2);margin:14px 0;" />
         <div class="row">
@@ -353,9 +347,8 @@
         <div id="audioFeedback" class="feedback hidden"></div>
       </section>
 
-      <!-- PRESENCE & ACCOUNTS -->
-      <section class="card">
-        <h2 class="card-title">Presence &amp; Accounts</h2>
+      <section class="card card-full">
+        <h2 class="card-title">Presence &amp; Official Bot Tokens</h2>
         <div class="row">
           <div>
             <label for="statusTarget">Target</label>
@@ -373,12 +366,12 @@
         </div>
         <div class="row">
           <div>
-            <label for="customEmoji">Custom Emoji</label>
+            <label for="customEmoji">Activity Prefix Emoji</label>
             <input id="customEmoji" type="text" placeholder="⚡" />
           </div>
           <div>
-            <label for="customStatus">Custom Status</label>
-            <input id="customStatus" type="text" placeholder="Vibing 24/7" />
+            <label for="customStatus">Activity Text</label>
+            <input id="customStatus" type="text" placeholder="Streaming 24/7" />
           </div>
         </div>
         <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
@@ -395,67 +388,28 @@
             <select id="accountOwner"></select>
           </div>
           <div>
-            <label>Bulk Tokens (Label:TOKEN or TOKEN)</label>
+            <label>Bulk Bot Tokens (Label:TOKEN or TOKEN)</label>
           </div>
         </div>
-        <textarea id="tokensInput" placeholder="Main:token_here&#10;token_without_label"></textarea>
+        <textarea id="tokensInput" placeholder="MainBot:MTIz...&#10;MTIz..."></textarea>
         <div class="btn-grid">
-          <button id="addAccountsBtn" type="button">Add Accounts</button>
+          <button id="addAccountsBtn" type="button">Add Bots</button>
           <button id="clearAccountsBtn" class="danger" type="button">Clear Scoped</button>
         </div>
       </section>
 
-      <!-- RESELLERS & USERS QUOTA -->
-      <section id="quotaCard" class="card">
-        <h2 class="card-title">Resellers &amp; Users Quota</h2>
-        <div class="row">
-          <div>
-            <label for="newUserName">Username</label>
-            <input id="newUserName" type="text" placeholder="reseller_1" />
-          </div>
-          <div>
-            <label for="newUserPass">Password</label>
-            <input id="newUserPass" type="password" placeholder="min 6 chars" />
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <label for="newUserRole">Role</label>
-            <select id="newUserRole">
-              <option value="user">user</option>
-              <option value="reseller">reseller</option>
-            </select>
-          </div>
-          <div>
-            <label for="newUserQuota">Bot Quota</label>
-            <input id="newUserQuota" type="number" min="0" value="5" />
-          </div>
-        </div>
-        <button id="createUserBtn" type="button" style="width:100%;margin-bottom:10px;">Create User</button>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>User</th><th>Role</th><th>Used</th><th>Quota</th><th>Action</th></tr>
-            </thead>
-            <tbody id="usersTableBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- ACTIVE ACCOUNTS TABLE -->
       <section class="card card-full">
-        <h2 class="card-title">Active Accounts</h2>
+        <h2 class="card-title">Active Bots</h2>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>ID</th><th>Label</th><th>Owner</th><th>Discord User</th><th>Status</th><th>Guilds</th><th>Last Error</th><th>Action</th></tr>
+              <tr><th>ID</th><th>Label</th><th>Owner</th><th>Bot User</th><th>Status</th><th>Guilds</th><th>Invite URL</th><th>Last Error</th><th>Action</th></tr>
             </thead>
             <tbody id="accountsTableBody"></tbody>
           </table>
         </div>
       </section>
 
-      <!-- LIVE CONSOLE -->
       <section class="card card-full">
         <h2 class="card-title">
           <span>Live Console</span>
@@ -472,7 +426,6 @@
       user: null,
       accounts: [],
       servers: [],
-      users: [],
       uploadedAudioPath: ""
     };
 
@@ -527,6 +480,12 @@
     document.getElementById("logoutBtn").addEventListener("click", logout);
     document.getElementById("refreshBtn").addEventListener("click", refreshAll);
 
+    function syncInviteBox() {
+      const sel = document.getElementById("inviteBotSelect");
+      const bot = state.accounts.find(a => a.id === sel.value);
+      document.getElementById("inviteUrlOut").value = bot && bot.invite_url ? bot.invite_url : "";
+    }
+
     async function refreshAll() {
       const data = await api("/api/state", { headers: headers(false) });
       if (!data.ok) return;
@@ -539,7 +498,6 @@
       document.getElementById("userPill").textContent = `${data.user.username} (${data.user.role})`;
       document.getElementById("quotaPill").textContent = `Quota: ${data.quota.used}/${data.quota.quota} | Global: ${data.quota.total_bots}/${data.quota.max_total_bots}`;
 
-      // Sync target selects
       document.querySelectorAll(".target-select").forEach((sel) => {
         const prev = sel.value || "ALL";
         sel.innerHTML = `<option value="ALL">ALL (Scoped)</option>` + state.accounts.map(a =>
@@ -548,11 +506,15 @@
         sel.value = [...sel.options].some(o => o.value === prev) ? prev : "ALL";
       });
 
-      // Sync owner select
+      const invSel = document.getElementById("inviteBotSelect");
+      const prevInv = invSel.value;
+      invSel.innerHTML = state.accounts.map(a => `<option value="${a.id}">${a.label} (${a.status})</option>`).join("");
+      if (prevInv && [...invSel.options].some(o => o.value === prevInv)) invSel.value = prevInv;
+      syncInviteBox();
+
       const ownerSel = document.getElementById("accountOwner");
       ownerSel.innerHTML = (data.assignable_users || []).map(u => `<option value="${u}">${u}</option>`).join("");
 
-      // Sync VC channel select
       const vcSel = document.getElementById("vcChannelSelect");
       const vcOpts = [];
       state.servers.forEach(g => {
@@ -562,11 +524,13 @@
       });
       vcSel.innerHTML = vcOpts.length ? vcOpts.join("") : `<option value="">No voice channels cached</option>`;
 
-      // Accounts table
       const accBody = document.getElementById("accountsTableBody");
       accBody.innerHTML = state.accounts.map(a => {
         const badgeCls = a.status === "online" ? "badge" : (a.last_error ? "badge err" : "badge warn");
         const uLabel = a.user && a.user.username ? `${a.user.username} (${a.user.id})` : "-";
+        const invHtml = a.invite_url
+          ? `<a class="invite-link" href="${a.invite_url}" target="_blank" rel="noopener noreferrer">Authorize</a>`
+          : "-";
         return `<tr>
           <td>${a.id}</td>
           <td>${a.label}</td>
@@ -574,70 +538,29 @@
           <td>${uLabel}</td>
           <td><span class="${badgeCls}">${a.status}</span></td>
           <td>${a.guilds_count}</td>
+          <td>${invHtml}</td>
           <td>${a.last_error || "-"}</td>
           <td><button class="danger sm" onclick="deleteAccount('${a.id}')">Remove</button></td>
         </tr>`;
       }).join("");
 
-      // Console logs
       const box = document.getElementById("consoleBox");
       box.innerHTML = (data.logs || []).map(l =>
         `<div class="log-line log-${l.level}">[${l.ts}] [${l.level}] ${l.message}</div>`
       ).join("");
       box.scrollTop = box.scrollHeight;
-
-      // Users & quota card
-      const quotaCard = document.getElementById("quotaCard");
-      if (data.user.role === "admin" || data.user.role === "reseller") {
-        quotaCard.classList.remove("hidden");
-        const uRes = await api("/api/users", { headers: headers(false) });
-        if (uRes.ok) {
-          state.users = uRes.users || [];
-          document.getElementById("usersTableBody").innerHTML = state.users.map(u => `
-            <tr>
-              <td>${u.username}</td>
-              <td>${u.role}</td>
-              <td>${u.used}</td>
-              <td><input id="q_${u.username}" type="number" min="0" value="${u.quota}" style="width:90px;min-height:36px;padding:4px 8px;" /></td>
-              <td>
-                <button class="secondary sm" onclick="saveQuota('${u.username}')">Save</button>
-                ${u.username !== data.user.username ? `<button class="danger sm" onclick="deleteUser('${u.username}')">Del</button>` : ""}
-              </td>
-            </tr>
-          `).join("");
-        }
-      } else {
-        quotaCard.classList.add("hidden");
-      }
     }
 
-    async function saveQuota(username) {
-      const quota = parseInt(document.getElementById("q_" + username).value, 10);
-      const res = await api(`/api/users/${encodeURIComponent(username)}/quota`, {
-        method: "POST", headers: headers(), body: JSON.stringify({ quota })
-      });
-      if (!res.ok) alert(res.error);
-      await refreshAll();
-    }
-
-    async function deleteUser(username) {
-      const res = await api(`/api/users/${encodeURIComponent(username)}`, { method: "DELETE", headers: headers(false) });
-      if (!res.ok) alert(res.error);
-      await refreshAll();
-    }
-
-    document.getElementById("createUserBtn").addEventListener("click", async () => {
-      const payload = {
-        username: document.getElementById("newUserName").value.trim(),
-        password: document.getElementById("newUserPass").value,
-        role: document.getElementById("newUserRole").value,
-        quota: parseInt(document.getElementById("newUserQuota").value, 10)
-      };
-      const res = await api("/api/users", { method: "POST", headers: headers(), body: JSON.stringify(payload) });
-      if (!res.ok) alert(res.error);
-      document.getElementById("newUserName").value = "";
-      document.getElementById("newUserPass").value = "";
-      await refreshAll();
+    document.getElementById("inviteBotSelect").addEventListener("change", syncInviteBox);
+    document.getElementById("copyInviteBtn").addEventListener("click", async () => {
+      const url = document.getElementById("inviteUrlOut").value;
+      if (!url) return showFeedback("inviteFeedback", "No invite URL available yet.");
+      await navigator.clipboard.writeText(url);
+      showFeedback("inviteFeedback", `Copied: ${url}`);
+    });
+    document.getElementById("openInviteBtn").addEventListener("click", () => {
+      const url = document.getElementById("inviteUrlOut").value;
+      if (url) window.open(url, "_blank", "noopener,noreferrer");
     });
 
     async function deleteAccount(id) {
@@ -659,16 +582,6 @@
       await refreshAll();
     });
 
-    async function joinInvite(targetOverride) {
-      const target = targetOverride || document.getElementById("inviteTarget").value;
-      const invite_link = document.getElementById("inviteInput").value.trim();
-      const res = await api("/api/invite/join", { method: "POST", headers: headers(), body: JSON.stringify({ target, invite_link }) });
-      showFeedback("inviteFeedback", res);
-      await refreshAll();
-    }
-    document.getElementById("joinTargetBtn").addEventListener("click", () => joinInvite());
-    document.getElementById("joinAllBtn").addEventListener("click", () => joinInvite("ALL"));
-
     function selectedGuildChannel() {
       const val = document.getElementById("vcChannelSelect").value || "";
       const [guild_id, channel_id] = val.split("::");
@@ -685,11 +598,10 @@
       await refreshAll();
     }
 
-    let muted = false, deafened = false;
     document.getElementById("vcJoinBtn").addEventListener("click", () => vcAction("join"));
     document.getElementById("vcLeaveBtn").addEventListener("click", () => vcAction("leave"));
-    document.getElementById("vcMuteBtn").addEventListener("click", () => { muted = !muted; vcAction(muted ? "mute" : "unmute"); });
-    document.getElementById("vcDeafBtn").addEventListener("click", () => { deafened = !deafened; vcAction(deafened ? "deafen" : "undeafen"); });
+    document.getElementById("vcMuteBtn").addEventListener("click", () => vcAction("mute"));
+    document.getElementById("vcUnmuteBtn").addEventListener("click", () => vcAction("unmute"));
 
     document.getElementById("audioFile").addEventListener("change", async (e) => {
       const file = e.target.files[0];
