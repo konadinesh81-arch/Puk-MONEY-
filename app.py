@@ -187,7 +187,6 @@ def parse_label_and_token(line: str) -> Tuple[Optional[str], str]:
 
 
 def verify_self_token_rest(token: str) -> Tuple[bool, Dict[str, Any], str]:
-    """Verify a Discord user account token directly against REST /users/@me."""
     if not token:
         return False, {}, "Empty token"
     headers = {
@@ -321,7 +320,7 @@ def resolve_ytdl_stream(url: str) -> Tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Self-Bot Worker (User Account Token Login)
+# Self-Bot Worker
 # ---------------------------------------------------------------------------
 class SelfBotWorker:
     def __init__(self, acc_id: str, meta: Dict[str, Any]) -> None:
@@ -411,7 +410,6 @@ class SelfBotWorker:
         owner = self.meta.get("owner")
         lib_ver = getattr(discord, "__version__", "unknown")
 
-        # Preflight REST user-token verification
         ok, info, err = await asyncio.to_thread(verify_self_token_rest, self.token)
         if ok:
             self.user_info = info
