@@ -1,8 +1,7 @@
 flask
 gunicorn
 werkzeug
-discord.py-self
+discord.py
 PyNaCl
 yt-dlp
 requests
-
