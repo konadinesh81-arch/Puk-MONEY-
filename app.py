@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import hmac
 import inspect
@@ -49,6 +50,11 @@ VALID_FILTERS = {"none", "bass_boost", "nightcore", "distortion", "mono"}
 INVITE_REGEX = re.compile(
     r"(?:https?://)?(?:www\.)?(?:discord\.gg|discord\.com/invite|discordapp\.com/invite|discord\.com/api/invites)/([A-Za-z0-9-]+)",
     re.IGNORECASE,
+)
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 # ---------------------------------------------------------------------------
@@ -152,7 +158,7 @@ def save_variables() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Token Sanitization & Parsing
+# Token Sanitization, Parsing & User-Token Preflight
 # ---------------------------------------------------------------------------
 def clean_token(raw: str) -> str:
     token = (raw or "").strip()
@@ -172,10 +178,40 @@ def parse_label_and_token(line: str) -> Tuple[Optional[str], str]:
         prefix, rest = raw.split(":", 1)
         prefix_clean = prefix.strip()
         rest_clean = rest.strip()
-        looks_like_discord_token = bool(re.match(r"^[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{10,}$", raw))
+        looks_like_discord_token = bool(
+            re.match(r"^[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{10,}$", raw)
+        )
         if not looks_like_discord_token and prefix_clean and rest_clean and "." in rest_clean and len(prefix_clean) <= 40:
             return prefix_clean, clean_token(rest_clean)
     return None, clean_token(raw)
+
+
+def verify_self_token_rest(token: str) -> Tuple[bool, Dict[str, Any], str]:
+    """Verify a Discord user account token directly against REST /users/@me."""
+    if not token:
+        return False, {}, "Empty token"
+    headers = {
+        "Authorization": token,
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+    }
+    try:
+        resp = requests.get("https://discord.com/api/v9/users/@me", headers=headers, timeout=15)
+        if resp.status_code == 200:
+            data = resp.json() if resp.content else {}
+            info = {
+                "id": str(data.get("id", "")),
+                "username": str(data.get("username", "")),
+                "discriminator": str(data.get("discriminator", "0")),
+            }
+            return True, info, ""
+        if resp.status_code == 401:
+            return False, {}, "401 Unauthorized (invalid/expired user token)"
+        if resp.status_code == 403:
+            return False, {}, f"403 Forbidden ({resp.text[:160]})"
+        return False, {}, f"HTTP {resp.status_code}: {resp.text[:160]}"
+    except Exception as exc:
+        return False, {}, f"REST check failed: {exc}"
 
 
 def extract_invite_code(invite_link_or_code: str) -> str:
@@ -200,8 +236,6 @@ def issue_auth_token(username: str, role: str) -> str:
     exp = int(time.time()) + TOKEN_TTL_SECONDS
     payload = f"{username}|{role}|{exp}".encode("utf-8")
     sig = hmac.new(SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-    import base64
-
     encoded = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
     return f"{encoded}.{sig}"
 
@@ -210,8 +244,6 @@ def verify_auth_token(token: str) -> Optional[Dict[str, Any]]:
     if not token or "." not in token:
         return None
     try:
-        import base64
-
         encoded, sig = token.rsplit(".", 1)
         padded = encoded + "=" * (-len(encoded) % 4)
         payload = base64.urlsafe_b64decode(padded.encode("ascii"))
@@ -289,7 +321,7 @@ def resolve_ytdl_stream(url: str) -> Tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Self-Bot Worker
+# Self-Bot Worker (User Account Token Login)
 # ---------------------------------------------------------------------------
 class SelfBotWorker:
     def __init__(self, acc_id: str, meta: Dict[str, Any]) -> None:
@@ -378,6 +410,20 @@ class SelfBotWorker:
         backoff = 5
         owner = self.meta.get("owner")
         lib_ver = getattr(discord, "__version__", "unknown")
+
+        # Preflight REST user-token verification
+        ok, info, err = await asyncio.to_thread(verify_self_token_rest, self.token)
+        if ok:
+            self.user_info = info
+            self.status = "verified"
+            add_log("INFO", f"Self token verified via REST for {info.get('username')} ({self.acc_id}).", self.acc_id, owner)
+        else:
+            self.status = "auth_failed"
+            self.last_error = f"REST auth failed: {err}"
+            add_log("ERROR", f"Self token rejected for {self.acc_id}: {err}", self.acc_id, owner)
+            if "401" in err or "Empty token" in err:
+                return
+
         while not self.stop_event.is_set():
             self.client = self._build_client()
             client = self.client
@@ -389,18 +435,16 @@ class SelfBotWorker:
                 self.ready_event.set()
                 u = client.user
                 self.user_info = {
-                    "id": str(getattr(u, "id", "")),
-                    "username": str(getattr(u, "name", "")),
+                    "id": str(getattr(u, "id", self.user_info.get("id", ""))),
+                    "username": str(getattr(u, "name", self.user_info.get("username", ""))),
                     "discriminator": str(getattr(u, "discriminator", "0")),
                 }
-                add_log("INFO", f"Self-bot ready as {self.user_info['username']} ({self.acc_id}).", self.acc_id, owner)
+                add_log("INFO", f"Self-bot gateway ready as {self.user_info['username']} ({self.acc_id}).", self.acc_id, owner)
                 await self._apply_saved_presence()
                 if self._watchdog_task is None or self._watchdog_task.done():
                     self._watchdog_task = asyncio.create_task(self._vc_watchdog())
 
             try:
-                if not self.token:
-                    raise discord.LoginFailure("Empty or malformed token after sanitization.")
                 await client.start(self.token)
                 break
             except discord.LoginFailure as exc:
@@ -421,7 +465,7 @@ class SelfBotWorker:
                     add_log("ERROR", f"401/Auth rejected for {self.acc_id}: {msg}", self.acc_id, owner)
                     break
                 self.status = "reconnecting"
-                add_log("WARN", f"Connection error for {self.acc_id} (retry in {backoff}s): {self.last_error}", self.acc_id, owner)
+                add_log("WARN", f"Gateway retry in {backoff}s for {self.acc_id}: {self.last_error}", self.acc_id, owner)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 120)
 
@@ -509,7 +553,7 @@ class SelfBotWorker:
         headers = {
             "Authorization": self.token,
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "User-Agent": USER_AGENT,
         }
         last_err = "Failed to join invite."
         for version in ("v9", "v10"):
@@ -533,10 +577,9 @@ class SelfBotWorker:
                     await asyncio.sleep(min(retry_after, 10.0))
                     continue
                 body_txt = resp.text[:240]
-                if resp.status_code in (400, 403, 404):
-                    last_err = f"HTTP {resp.status_code}: {body_txt}"
-                    break
                 last_err = f"HTTP {resp.status_code}: {body_txt}"
+                if resp.status_code in (400, 403, 404):
+                    break
             except Exception as exc:
                 last_err = str(exc)
         self.last_error = last_err
@@ -816,7 +859,13 @@ def health():
     with STATE_LOCK:
         total_bots = len(ACCOUNTS_META)
         online_bots = sum(1 for w in WORKERS.values() if w.status == "online")
-    return jsonify({"ok": True, "status": "healthy", "total_bots": total_bots, "online_bots": online_bots, "max_total_bots": MAX_TOTAL_BOTS})
+    return jsonify({
+        "ok": True,
+        "status": "healthy",
+        "total_bots": total_bots,
+        "online_bots": online_bots,
+        "max_total_bots": MAX_TOTAL_BOTS,
+    })
 
 
 @app.post("/api/auth/login")
