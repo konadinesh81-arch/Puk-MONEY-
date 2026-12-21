@@ -348,7 +348,7 @@ class SelfBotWorker:
                 except Exception:
                     pass
             if self.stay_247 and self.target_vc_id:
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(1.5)
                 await self.join_vc(self.target_guild_id, self.target_vc_id)
             if not self._watchdog_started:
                 self._watchdog_started = True
@@ -359,6 +359,8 @@ class SelfBotWorker:
             if self.client.user and member.id == self.client.user.id:
                 if after.channel is None:
                     self._update_account_meta(vc_id="", vc_name="")
+                    if not self._manual_leave and self.stay_247:
+                        add_log("WARN", f"[{self.label}] Disconnected from VC; watchdog will retry.")
                 else:
                     self._manual_leave = False
                     self._update_account_meta(
@@ -434,24 +436,31 @@ class SelfBotWorker:
     async def _vc_watchdog(self):
         while not self.client.is_closed() and not self._stopped:
             try:
+                if self._vc_lock.locked():
+                    await asyncio.sleep(6)
+                    continue
                 if self.stay_247 and self.target_vc_id and not self._manual_leave:
                     vc = self._get_voice_client()
                     if not vc or not vc.is_connected():
                         add_log("WARN", f"[{self.label}] Watchdog rejoining VC {self.target_vc_id}...")
                         joined = await self.join_vc(self.target_guild_id, self.target_vc_id)
-                        if joined:
-                            with LOCK:
-                                should_play = AUDIO_STATE["playing"]
-                                sm = AUDIO_STATE["source_mode"]
-                                yu = AUDIO_STATE["yt_url"]
-                                fp = AUDIO_STATE["audio_file_path"]
-                                vol = AUDIO_STATE["volume"]
-                                flt = dict(AUDIO_STATE["filters"])
-                            if should_play:
-                                await asyncio.sleep(1.5)
-                                await self.play_audio(sm, yu, fp, vol, flt)
+                        if not joined:
+                            await asyncio.sleep(15)
+                            continue
+                        with LOCK:
+                            should_play = AUDIO_STATE["playing"]
+                            sm = AUDIO_STATE["source_mode"]
+                            yu = AUDIO_STATE["yt_url"]
+                            fp = AUDIO_STATE["audio_file_path"]
+                            vol = AUDIO_STATE["volume"]
+                            flt = dict(AUDIO_STATE["filters"])
+                        if should_play:
+                            await asyncio.sleep(1.5)
+                            await self.play_audio(sm, yu, fp, vol, flt)
             except Exception as exc:
                 add_log("WARN", f"[{self.label}] Watchdog rejoin error: {exc}")
+                await asyncio.sleep(15)
+                continue
             await asyncio.sleep(6)
 
     async def join_vc(self, guild_id: Optional[int], vc_id: int) -> bool:
@@ -474,21 +483,25 @@ class SelfBotWorker:
                     if vc.channel.id != channel.id:
                         await vc.move_to(channel)
                 else:
-                    if vc:
+                    for old_vc in list(self.client.voice_clients):
                         try:
-                            await vc.disconnect(force=True)
+                            await old_vc.disconnect(force=True)
                         except Exception:
                             pass
                     vc = await channel.connect(
                         reconnect=True,
-                        timeout=30.0,
+                        timeout=45.0,
                         self_mute=self.self_mute,
-                        self_deaf=False,
+                        self_deaf=self.self_deaf,
                     )
-                await asyncio.sleep(1.5)
-                vc = self._get_voice_client()
-                if not vc or not vc.is_connected():
-                    add_log("ERROR", f"[{self.label}] VC dropped right after connect.")
+
+                for _ in range(6):
+                    await asyncio.sleep(0.5)
+                    vc = self._get_voice_client()
+                    if vc and vc.is_connected():
+                        break
+                else:
+                    add_log("ERROR", f"[{self.label}] VC handshake timed out.")
                     return False
 
                 self._update_account_meta(
@@ -510,8 +523,7 @@ class SelfBotWorker:
         async with self._vc_lock:
             self._manual_leave = True
             self.target_vc_id = None
-            vc = self._get_voice_client()
-            if vc:
+            for vc in list(self.client.voice_clients):
                 try:
                     await vc.disconnect(force=True)
                 except Exception:
@@ -601,12 +613,16 @@ class SelfBotWorker:
             if vc.is_playing() or vc.is_paused():
                 vc.stop()
 
-            source = discord.FFmpegPCMAudio(
-                stream_url,
-                executable=FFMPEG_BIN,
-                before_options=before_opts,
-                options=build_ffmpeg_options(volume, filters),
-            )
+            try:
+                source = discord.FFmpegPCMAudio(
+                    stream_url,
+                    executable=FFMPEG_BIN,
+                    before_options=before_opts,
+                    options=build_ffmpeg_options(volume, filters),
+                )
+            except Exception as exc:
+                add_log("ERROR", f"[{self.label}] FFmpeg init failed: {exc}")
+                return
 
             def _after(err):
                 if err:
@@ -1073,7 +1089,7 @@ def stream_control():
         for w in targets:
             w.streaming = True
             w._update_account_meta(streaming=True)
-            add_log("ACTION", f"[{w.label}] Go-Live state armed ({STREAM_STATE['quality']}).")
+            add_log("ACTION", f"[{w.label}] Go-Live state armed ({STREAM_STATE['quality']}). Use WebRTC sidecar for video frames.")
     else:
         with LOCK:
             STREAM_STATE["active"] = False
