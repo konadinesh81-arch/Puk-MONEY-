@@ -141,11 +141,9 @@ def save_users() -> None:
 
 
 def save_accounts_meta() -> None:
-    # Never persist plaintext tokens if avoidable; keep sanitized metadata
     clean_meta: Dict[str, Dict[str, Any]] = {}
     for acc_id, meta in ACCOUNTS_META.items():
-        copy_meta = dict(meta)
-        clean_meta[acc_id] = copy_meta
+        clean_meta[acc_id] = dict(meta)
     atomic_write_json(ACCOUNTS_FILE, clean_meta)
 
 
@@ -174,7 +172,6 @@ def parse_label_and_token(line: str) -> Tuple[Optional[str], str]:
         prefix, rest = raw.split(":", 1)
         prefix_clean = prefix.strip()
         rest_clean = rest.strip()
-        # Discord tokens are JWT-like base64 segments separated by dots; never split a raw token
         looks_like_discord_token = bool(re.match(r"^[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{10,}$", raw))
         if not looks_like_discord_token and prefix_clean and rest_clean and "." in rest_clean and len(prefix_clean) <= 40:
             return prefix_clean, clean_token(rest_clean)
@@ -380,6 +377,7 @@ class SelfBotWorker:
     async def _runner(self) -> None:
         backoff = 5
         owner = self.meta.get("owner")
+        lib_ver = getattr(discord, "__version__", "unknown")
         while not self.stop_event.is_set():
             self.client = self._build_client()
             client = self.client
@@ -400,28 +398,30 @@ class SelfBotWorker:
                 if self._watchdog_task is None or self._watchdog_task.done():
                     self._watchdog_task = asyncio.create_task(self._vc_watchdog())
 
-            start_sig = inspect.signature(client.start)
-            supports_bot_flag = "bot" in start_sig.parameters
             try:
-                if supports_bot_flag:
-                    await client.start(self.token, bot=False)
-                else:
-                    await client.start(self.token)
+                if not self.token:
+                    raise discord.LoginFailure("Empty or malformed token after sanitization.")
+                await client.start(self.token)
                 break
             except discord.LoginFailure as exc:
                 self.status = "login_failed"
-                self.last_error = f"LoginFailure: {exc}"
+                self.last_error = f"LoginFailure (discord={lib_ver}): {exc}"
                 add_log("ERROR", f"LoginFailure for {self.acc_id}: {exc}", self.acc_id, owner)
+                break
+            except TypeError as exc:
+                self.status = "config_error"
+                self.last_error = f"Client.start TypeError (discord={lib_ver}): {exc}"
+                add_log("ERROR", f"Client.start mismatch for {self.acc_id}: {exc}", self.acc_id, owner)
                 break
             except Exception as exc:
                 msg = str(exc)
-                self.last_error = msg
-                if "401" in msg or "Unauthorized" in msg:
+                self.last_error = f"{type(exc).__name__}: {msg}"
+                if "401" in msg or "Unauthorized" in msg or "Improper token" in msg:
                     self.status = "unauthorized"
-                    add_log("ERROR", f"401 Unauthorized for {self.acc_id}: {msg}", self.acc_id, owner)
+                    add_log("ERROR", f"401/Auth rejected for {self.acc_id}: {msg}", self.acc_id, owner)
                     break
                 self.status = "reconnecting"
-                add_log("WARN", f"Connection error for {self.acc_id} (retry in {backoff}s): {msg}", self.acc_id, owner)
+                add_log("WARN", f"Connection error for {self.acc_id} (retry in {backoff}s): {self.last_error}", self.acc_id, owner)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 120)
 
@@ -492,7 +492,6 @@ class SelfBotWorker:
         if not client or not client.is_ready():
             return {"ok": False, "error": f"Account {self.acc_id} is not ready (status={self.status})."}
 
-        # Try library methods if available
         try:
             if hasattr(client, "fetch_invite"):
                 inv = await client.fetch_invite(code)
@@ -507,7 +506,6 @@ class SelfBotWorker:
         except Exception:
             pass
 
-        # Fallback to Discord REST API v9 / v10
         headers = {
             "Authorization": self.token,
             "Content-Type": "application/json",
@@ -726,7 +724,6 @@ class SelfBotWorker:
                 self.audio_state["playing"] = True
                 return {"ok": True, "audio": dict(self.audio_state)}
 
-            # Update filter/volume live by restarting current track if playing
             if action in ("configure", "filter", "volume") and vc and (vc.is_playing() or vc.is_paused()) and self.audio_state.get("source"):
                 return await self.audio_control("play", {"guild_id": str(vc.guild.id)})
 
