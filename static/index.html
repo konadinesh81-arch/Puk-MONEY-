@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SwarmOps Command</title>
+  <title>HUKUM DASHBORD</title>
   <style>
     :root {
       --bg: #07090d;
@@ -16,7 +16,6 @@
       --cyan: #06b6d4;
       --violet: #8b5cf6;
       --danger: #ef4444;
-      --warn: #f59e0b;
     }
     * { box-sizing: border-box; }
     body {
@@ -130,7 +129,7 @@
   <header id="appHeader" class="hidden">
     <div class="brand">
       <span class="dot"></span>
-      <span id="headerTitle">SwarmOps Command</span>
+      <span id="headerTitle">HUKUM DASHBORD</span>
       <span id="roleBadge" class="pill">user</span>
       <span id="userBadge" class="pill">@user</span>
     </div>
@@ -142,11 +141,11 @@
 
   <section id="loginView" class="login-wrap">
     <div class="card">
-      <h3 id="loginTitle">SwarmOps Command Login</h3>
+      <h3 id="loginTitle">HUKUM DASHBORD Login</h3>
       <form onsubmit="handleLogin(event)">
         <div class="field">
           <label for="loginUser">Username</label>
-          <input id="loginUser" required autocomplete="username" />
+          <input id="loginUser" value="HUKUM" required autocomplete="username" />
         </div>
         <div class="field">
           <label for="loginPass">Password</label>
@@ -171,7 +170,7 @@
         <form onsubmit="updateProfile(event)">
           <div class="field">
             <label for="cfgDashName">Dashboard Brand Name</label>
-            <input id="cfgDashName" placeholder="SwarmOps Command" />
+            <input id="cfgDashName" placeholder="HUKUM DASHBORD" />
           </div>
           <div class="grid-2" style="gap:0.6rem">
             <div class="field">
@@ -352,7 +351,7 @@
     }
 
     function applyBranding(name) {
-      const title = name || "SwarmOps Command";
+      const title = name || "HUKUM DASHBORD";
       document.title = title;
       document.getElementById("headerTitle").textContent = title;
       document.getElementById("loginTitle").textContent = `${title} Login`;
