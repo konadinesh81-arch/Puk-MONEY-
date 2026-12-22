@@ -1,1264 +1,1021 @@
 import asyncio
-import inspect
+import collections
+import copy
 import json
 import os
-import re
 import secrets
-import shutil
 import threading
 import time
-from datetime import datetime
-from typing import Dict, List, Optional
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import discord
 import requests
 import yt_dlp
 from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-app = Flask(__name__, static_folder="static")
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
-DATA_DIR = os.path.join(BASE_DIR, "data")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-os.makedirs(DATA_DIR, exist_ok=True)
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+UPLOADS_DIR = BASE_DIR / "uploads"
+STATIC_DIR = BASE_DIR / "static"
 
-USERS_FILE = os.path.join(DATA_DIR, "users.json")
-ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
-VARS_FILE = os.path.join(DATA_DIR, "variables.json")
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
-DEFAULT_ADMIN_USER = os.getenv("DASHBOARD_USER", "HUKUM")
-DEFAULT_ADMIN_PASS = os.getenv("DASHBOARD_PASS") or secrets.token_urlsafe(12)
-MAX_TOTAL_BOTS = int(os.getenv("MAX_TOTAL_BOTS", "100"))
-CREATABLE_ROLES = ("reseller", "user")
+USERS_FILE = DATA_DIR / "users.json"
+ACCOUNTS_FILE = DATA_DIR / "accounts.json"
+VARIABLES_FILE = DATA_DIR / "variables.json"
+CONFIG_FILE = BASE_DIR / "config.json"
 
-LOCK = threading.Lock()
-SESSIONS: Dict[str, dict] = {}
-USERS: Dict[str, dict] = {}
-ACCOUNTS: List[dict] = []
-VARIABLES: Dict[str, str] = {}
-LOGS: List[dict] = []
+DEFAULT_ADMIN_USER = "HUKUM"
+DEFAULT_ADMIN_PASS = "HUKUM143"
 
-BOT_LOOPS: Dict[str, asyncio.AbstractEventLoop] = {}
-BOT_CLIENTS: Dict[str, "SelfBotWorker"] = {}
+ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus", ".webm"}
+ROLE_HIERARCHY = {"user": 1, "reseller": 2, "admin": 3}
 
-AUDIO_STATE = {
-    "source_mode": "yt",
-    "yt_url": "",
-    "audio_file_name": "",
-    "audio_file_path": "",
-    "loop": False,
-    "playing": False,
-    "volume": 100,
-    "filters": {
-        "bass_boost": False,
-        "nightcore": False,
-        "distortion": False,
-        "mono": False,
-    },
-}
-
-STREAM_STATE = {
-    "active": False,
-    "source": "",
-    "quality": "720p30",
-    "share_audio": True,
-    "server_id": "",
-    "vc_id": "",
-}
-
-FFMPEG_BIN = shutil.which("ffmpeg") or "ffmpeg"
-FFMPEG_BEFORE_OPTS = "-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
+FILE_LOCK = threading.RLock()
+STATE_LOCK = threading.RLock()
+LOG_BUFFER: collections.deque = collections.deque(maxlen=500)
 
 
-def add_log(level: str, message: str):
-    ts = datetime.now().strftime("%H:%M:%S")
-    with LOCK:
-        LOGS.append({"timestamp": ts, "level": level, "message": message})
-        if len(LOGS) > 250:
-            del LOGS[:-250]
+def utc_now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
 
 
-def clean_token(tok: str) -> str:
-    t = (tok or "").strip().strip('"').strip("'")
-    for prefix in ("Bot ", "Bearer "):
-        if t.startswith(prefix):
-            t = t[len(prefix):].strip()
-    return t
-
-
-def mask_token(tok: str) -> str:
-    if len(tok) <= 8:
-        return "***"
-    return f"{tok[:4]}...{tok[-4:]}"
-
-
-def extract_invite_code(raw: str) -> str:
-    s = (raw or "").strip()
-    m = re.search(r"(?:discord\.gg|discord\.com/invite|discordapp\.com/invite)/([A-Za-z0-9-]+)", s)
-    return m.group(1) if m else s
-
-
-def load_json_file(path: str, default):
-    if not os.path.exists(path):
-        return default
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return default
-
-
-def save_json_file(path: str, data):
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, path)
-
-
-def normalize_users_and_accounts():
-    changed_u = False
-    for uname, u in USERS.items():
-        role = u.get("role", "user")
-        if role == "reseller" and "max_bots" not in u:
-            u["max_bots"] = 0
-            changed_u = True
-        if role == "user":
-            if "owner" not in u:
-                u["owner"] = DEFAULT_ADMIN_USER
-                changed_u = True
-            if "allocated_bots" not in u:
-                u["allocated_bots"] = 0
-                changed_u = True
-    if changed_u:
-        save_json_file(USERS_FILE, USERS)
-
-    changed_a = False
-    for acc in ACCOUNTS:
-        if "owner" not in acc:
-            acc["owner"] = DEFAULT_ADMIN_USER
-            changed_a = True
-        if "assigned_to" not in acc:
-            acc["assigned_to"] = ""
-            changed_a = True
-        if "last_error" not in acc:
-            acc["last_error"] = ""
-            changed_a = True
-        if "streaming" not in acc:
-            acc["streaming"] = False
-            changed_a = True
-    if changed_a:
-        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
-
-def init_persistence():
-    global USERS, ACCOUNTS, VARIABLES
-    loaded_users = load_json_file(USERS_FILE, {})
-    if not loaded_users:
-        generated = not bool(os.getenv("DASHBOARD_PASS"))
-        loaded_users = {
-            DEFAULT_ADMIN_USER: {
-                "username": DEFAULT_ADMIN_USER,
-                "password": DEFAULT_ADMIN_PASS,
-                "role": "admin",
-            }
-        }
-        save_json_file(USERS_FILE, loaded_users)
-        if generated:
-            print(f"[SETUP] First-run admin created -> user: {DEFAULT_ADMIN_USER} | pass: {DEFAULT_ADMIN_PASS}")
-    USERS = loaded_users
-    ACCOUNTS = load_json_file(ACCOUNTS_FILE, [])
-    VARIABLES = load_json_file(VARS_FILE, {})
-    normalize_users_and_accounts()
-
-
-def get_auth_user():
-    auth = request.headers.get("Authorization", "")
-    token = auth.replace("Bearer ", "", 1).strip()
-    sess = SESSIONS.get(token)
-    if not sess:
-        return None
-    uname = sess["username"]
-    with LOCK:
-        u = USERS.get(uname)
-    if not u:
-        return None
-    return {
-        "username": uname,
-        "role": u.get("role", "user"),
-        "owner": u.get("owner", ""),
-        "max_bots": int(u.get("max_bots", 0) or 0),
-        "allocated_bots": int(u.get("allocated_bots", 0) or 0),
+def add_log(level: str, message: str, account_id: Optional[str] = None) -> None:
+    entry = {
+        "ts": utc_now(),
+        "level": level.upper(),
+        "account_id": account_id or "swarm",
+        "message": str(message),
     }
+    with STATE_LOCK:
+        LOG_BUFFER.append(entry)
 
 
-def reseller_used_bots(reseller_name: str) -> int:
-    return sum(1 for a in ACCOUNTS if a.get("owner") == reseller_name)
+def atomic_write_json(path: Path, payload: Any) -> None:
+    with FILE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(f"{path.suffix}.tmp.{uuid.uuid4().hex}")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
 
 
-def reseller_allocated_to_users(reseller_name: str, exclude_user: str = "") -> int:
-    total = 0
-    for uname, u in USERS.items():
-        if uname == exclude_user:
-            continue
-        if u.get("role") == "user" and u.get("owner") == reseller_name:
-            total += int(u.get("allocated_bots", 0) or 0)
-    return total
-
-
-def user_assigned_bots_count(username: str) -> int:
-    return sum(1 for a in ACCOUNTS if a.get("assigned_to") == username)
-
-
-def get_scoped_accounts(auth: dict) -> List[dict]:
-    role = auth.get("role")
-    uname = auth.get("username")
-    if role == "admin":
-        return list(ACCOUNTS)
-    if role == "reseller":
-        return [a for a in ACCOUNTS if a.get("owner") == uname]
-    return [a for a in ACCOUNTS if a.get("assigned_to") == uname]
-
-
-def build_ffmpeg_options(volume: int, filters: dict) -> str:
-    af = []
-    vol = max(0.0, min(5.0, volume / 100.0))
-    if abs(vol - 1.0) > 0.01:
-        af.append(f"volume={vol:.2f}")
-    if filters.get("bass_boost"):
-        af.append("bass=g=10")
-    if filters.get("nightcore"):
-        af.append("asetrate=48000*1.25,aresample=48000")
-    if filters.get("distortion"):
-        af.append("acrusher=level_in=4:level_out=1:bits=8:mode=log:aa=1")
-    if filters.get("mono"):
-        af.append("pan=mono|c0=0.5*c0+0.5*c1")
-    opts = "-vn"
-    if af:
-        opts += f' -af "{",".join(af)}"'
-    return opts
-
-
-def extract_yt_audio_url(url: str) -> Optional[str]:
-    cookie_file = os.getenv("YTDL_COOKIE_FILE", "")
-    base_opts = {
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "default_search": "auto",
-    }
-    if cookie_file and os.path.exists(cookie_file):
-        base_opts["cookiefile"] = cookie_file
-
-    candidates = [
-        {
-            **base_opts,
-            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-            "extractor_args": {"youtube": {"player_client": ["android", "web_safari", "web"]}},
-        },
-        {**base_opts, "format": "bestaudio/best"},
-    ]
-    last_err = None
-    for opts in candidates:
+def read_json(path: Path, default: Any) -> Any:
+    with FILE_LOCK:
+        if not path.exists():
+            atomic_write_json(path, default)
+            return copy.deepcopy(default)
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=False)
-                if not info:
-                    continue
-                if "entries" in info and info["entries"]:
-                    info = next((e for e in info["entries"] if e), None)
-                if info and info.get("url"):
-                    return info["url"]
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
         except Exception as exc:
-            last_err = exc
-    add_log("ERROR", f"yt-dlp extraction failed: {last_err}")
-    return None
+            add_log("warn", f"Failed reading {path.name}, restoring default: {exc}")
+            atomic_write_json(path, default)
+            return copy.deepcopy(default)
 
 
-def map_presence(p: str) -> discord.Status:
-    return {
-        "online": discord.Status.online,
-        "idle": discord.Status.idle,
-        "dnd": discord.Status.dnd,
-        "invisible": discord.Status.invisible,
-    }.get((p or "online").lower(), discord.Status.online)
+def mask_token(token: str) -> str:
+    t = (token or "").strip()
+    if len(t) <= 12:
+        return "*" * len(t)
+    return f"{t[:6]}...{t[-6:]}"
 
 
-def build_custom_activity(emoji: str, text: str) -> Optional[discord.CustomActivity]:
-    emoji = (emoji or "").strip()
-    text = (text or "").strip()
-    if not emoji and not text:
-        return None
-    partial = discord.PartialEmoji(name=emoji) if emoji else None
-    try:
-        return discord.CustomActivity(name=text or " ", emoji=partial)
-    except Exception:
-        label = f"{emoji} {text}".strip() if emoji else text
-        return discord.CustomActivity(name=label or " ")
+def sync_config_branding(dashboard_name: str, bot_name: Optional[str] = None) -> Dict[str, Any]:
+    cfg = read_json(
+        CONFIG_FILE,
+        {
+            "dashboardName": "SwarmOps Command",
+            "botName": "SelfBot Swarm",
+            "globalBotCap": 250,
+        },
+    )
+    cfg["dashboardName"] = dashboard_name.strip() or "SwarmOps Command"
+    if bot_name is not None and bot_name.strip():
+        cfg["botName"] = bot_name.strip()
+    elif not cfg.get("botName"):
+        cfg["botName"] = cfg["dashboardName"]
+    cfg.setdefault("globalBotCap", 250)
+    atomic_write_json(CONFIG_FILE, cfg)
+    return cfg
 
 
-def create_self_client() -> discord.Client:
-    kwargs = {}
-    sig = inspect.signature(discord.Client.__init__)
-    if "chunk_guilds_at_startup" in sig.parameters:
-        kwargs["chunk_guilds_at_startup"] = False
-    if "max_messages" in sig.parameters:
-        kwargs["max_messages"] = None
-    return discord.Client(**kwargs)
+def migrate_user_identity(old_username: str, new_username: str, new_password: Optional[str] = None) -> None:
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    users = users_data.setdefault("users", {})
+    sessions = users_data.setdefault("sessions", {})
+
+    if old_username != new_username and old_username in users:
+        migrated = copy.deepcopy(users[old_username])
+        migrated["username"] = new_username
+        users[new_username] = migrated
+        del users[old_username]
+
+        for _, u_obj in users.items():
+            if u_obj.get("parent") == old_username:
+                u_obj["parent"] = new_username
+
+        for _, sess in sessions.items():
+            if sess.get("username") == old_username:
+                sess["username"] = new_username
+
+        acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+        for acc in acc_data.get("accounts", []):
+            if acc.get("owner") == old_username:
+                acc["owner"] = new_username
+            if acc.get("assigned_to") == old_username:
+                acc["assigned_to"] = new_username
+        atomic_write_json(ACCOUNTS_FILE, acc_data)
+
+    if new_username not in users:
+        users[new_username] = {
+            "username": new_username,
+            "role": "admin",
+            "quota": 250,
+            "parent": None,
+            "dashboard_name": "SwarmOps Command",
+            "created_at": utc_now(),
+        }
+    if new_password:
+        users[new_username]["password_hash"] = generate_password_hash(new_password)
+    atomic_write_json(USERS_FILE, users_data)
+
+
+def bootstrap_storage() -> None:
+    cfg = sync_config_branding(
+        os.environ.get("DASHBOARD_NAME", "SwarmOps Command"),
+        os.environ.get("BOT_NAME", "SelfBot Swarm"),
+    )
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    users = users_data.setdefault("users", {})
+    users_data.setdefault("sessions", {})
+
+    env_user = (os.environ.get("DASHBOARD_USER") or DEFAULT_ADMIN_USER).strip()
+    env_pass = (os.environ.get("DASHBOARD_PASS") or DEFAULT_ADMIN_PASS).strip()
+
+    admins = [k for k, v in users.items() if v.get("role") == "admin"]
+    if not admins:
+        users[env_user] = {
+            "username": env_user,
+            "password_hash": generate_password_hash(env_pass),
+            "role": "admin",
+            "quota": 250,
+            "parent": None,
+            "dashboard_name": cfg["dashboardName"],
+            "created_at": utc_now(),
+        }
+        atomic_write_json(USERS_FILE, users_data)
+        add_log("info", f"Bootstrap admin initialized for '{env_user}'")
+    elif os.environ.get("FORCE_ADMIN_SYNC", "0") == "1":
+        old_admin = admins[0]
+        migrate_user_identity(old_admin, env_user, env_pass)
+        add_log("info", f"Synced admin '{old_admin}' -> '{env_user}'")
+
+    read_json(ACCOUNTS_FILE, {"accounts": []})
+    read_json(
+        VARIABLES_FILE,
+        {
+            "audio": {
+                "source": "",
+                "source_type": "none",
+                "title": "",
+                "volume": 0.65,
+                "loop": True,
+                "filter": "none",
+                "playing": False,
+                "target_account_id": None,
+            },
+            "screen_share": {
+                "active": False,
+                "guild_id": "",
+                "channel_id": "",
+                "stream_key": "",
+                "label": "Go-Live Feed",
+                "updated_by": None,
+            },
+            "presence": {
+                "status": "online",
+                "activity_type": "custom",
+                "activity_text": "",
+                "stay_24_7": True,
+            },
+        },
+    )
+
+
+def build_ffmpeg_options(volume: float, audio_filter: str) -> Tuple[str, str]:
+    vol = max(0.0, min(2.5, float(volume)))
+    filters: List[str] = [f"volume={vol:.2f}"]
+    flt = (audio_filter or "none").lower()
+    if flt == "bass_boost":
+        filters.append("bass=g=10:f=110:w=0.6")
+    elif flt == "nightcore":
+        filters.append("asetrate=48000*1.25,aresample=48000")
+    elif flt == "distortion":
+        filters.append("acrusher=level_in=8:level_out=16:bits=6:mode=log:aa=1")
+    elif flt == "mono":
+        filters.append("pan=mono|c0=0.5*c0+0.5*c1")
+    before_opts = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
+    opts = f"-vn -af \"{' ,'.join(filters).replace(' ,', ',')}\""
+    return before_opts, opts
+
+
+def resolve_audio_source(source: str) -> Tuple[str, str, str]:
+    src = (source or "").strip()
+    if not src:
+        raise ValueError("Audio source is empty")
+
+    if src.startswith("upload:"):
+        fname = secure_filename(src.split(":", 1)[1])
+        path = UPLOADS_DIR / fname
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError("Uploaded audio file not found")
+        return str(path), "upload", fname
+
+    if src.startswith(("http://", "https://")):
+        ydl_opts = {
+            "format": "bestaudio/best",
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(src, download=False)
+            url = info.get("url")
+            title = info.get("title") or src
+            if not url:
+                raise RuntimeError("yt-dlp did not return a playable stream URL")
+            return url, "yt-dlp", title
+
+    candidate = UPLOADS_DIR / secure_filename(src)
+    if candidate.exists():
+        return str(candidate), "upload", candidate.name
+    raise ValueError("Unsupported audio source")
 
 
 class SelfBotWorker:
-    def __init__(self, acc_id: str, label: str, token: str):
-        self.acc_id = acc_id
-        self.label = label
-        self.token = clean_token(token)
-        self.loop = asyncio.new_event_loop()
-        self.client = create_self_client()
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.target_guild_id: Optional[int] = None
-        self.target_vc_id: Optional[int] = None
-        self.stay_247 = False
-        self.presence = "online"
-        self.custom_emoji = ""
-        self.custom_status = ""
-        self.self_mute = False
-        self.self_deaf = False
-        self.streaming = False
-        self._ready = False
-        self._stopped = False
-        self._watchdog_started = False
-        self._manual_leave = False
-        self._play_lock = asyncio.Lock()
-        self._vc_lock = asyncio.Lock()
+    """Runs a dedicated asyncio event loop and discord.py-self client per account."""
 
-        @self.client.event
-        async def on_ready():
-            self._ready = True
-            self._update_account_meta(
-                username=str(self.client.user),
-                connected=True,
-                last_error="",
-            )
-            add_log("ACTION", f"[{self.label}] Logged in as {self.client.user}")
-            if self.presence != "online" or self.custom_status or self.custom_emoji:
-                try:
-                    await self.update_presence(
-                        self.presence, self.custom_emoji, self.custom_status, clear_status=False
-                    )
-                except Exception:
-                    pass
-            if self.stay_247 and self.target_vc_id:
-                await asyncio.sleep(1.5)
-                await self.join_vc(self.target_guild_id, self.target_vc_id)
-            if not self._watchdog_started:
-                self._watchdog_started = True
-                self.loop.create_task(self._vc_watchdog())
+    def __init__(self, account_id: str, token: str, manager: "SwarmManager"):
+        self.account_id = account_id
+        self.token = token
+        self.manager = manager
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.thread: Optional[threading.Thread] = None
+        self.client: Optional[discord.Client] = None
+        self.voice_client: Optional[discord.VoiceClient] = None
+        self.running = False
+        self.connected = False
+        self.stop_requested = False
+        self.user_info: Dict[str, Any] = {}
+        self.voice_state: Dict[str, Any] = {
+            "guild_id": None,
+            "channel_id": None,
+            "self_mute": False,
+            "self_deaf": False,
+        }
+        self.last_error: Optional[str] = None
 
-        @self.client.event
-        async def on_voice_state_update(member, before, after):
-            if self.client.user and member.id == self.client.user.id:
-                if after.channel is None:
-                    self._update_account_meta(vc_id="", vc_name="")
-                    if not self._manual_leave and self.stay_247:
-                        add_log("WARN", f"[{self.label}] Disconnected from VC; watchdog will retry.")
-                else:
-                    self._manual_leave = False
-                    self._update_account_meta(
-                        connected=True,
-                        server_id=str(after.channel.guild.id),
-                        server_name=after.channel.guild.name,
-                        vc_id=str(after.channel.id),
-                        vc_name=after.channel.name,
-                    )
-
-    def _run(self):
-        asyncio.set_event_loop(self.loop)
-        backoff = 5
-        while not self._stopped:
-            try:
-                if not self.token:
-                    raise ValueError("Empty token")
-                start_sig = inspect.signature(self.client.start)
-                if "bot" in start_sig.parameters:
-                    coro = self.client.start(self.token, bot=False)
-                else:
-                    coro = self.client.start(self.token)
-                self.loop.run_until_complete(coro)
-                break
-            except discord.LoginFailure as exc:
-                err_msg = f"Invalid/expired token ({exc})"
-                add_log("ERROR", f"[{self.label}] Login failed: {err_msg}")
-                self._update_account_meta(connected=False, last_error=err_msg)
-                break
-            except Exception as exc:
-                err_msg = str(exc) or exc.__class__.__name__
-                add_log("ERROR", f"[{self.label}] Login/connection error: {err_msg}")
-                self._update_account_meta(connected=False, last_error=err_msg)
-                if self._stopped or "401" in err_msg or "Unauthorized" in err_msg:
-                    break
-                time.sleep(backoff)
-                backoff = min(backoff * 2, 60)
-                if not self.client.is_closed():
-                    try:
-                        self.loop.run_until_complete(self.client.close())
-                    except Exception:
-                        pass
-                self.client = create_self_client()
-
-    def start(self):
-        BOT_CLIENTS[self.acc_id] = self
-        BOT_LOOPS[self.acc_id] = self.loop
+    def start(self) -> None:
+        if self.thread and self.thread.is_alive():
+            return
+        self.stop_requested = False
+        self.thread = threading.Thread(
+            target=self._run_loop,
+            name=f"worker-{self.account_id[:8]}",
+            daemon=True,
+        )
         self.thread.start()
 
-    def _update_account_meta(self, **kwargs):
-        with LOCK:
-            for acc in ACCOUNTS:
-                if acc["id"] == self.acc_id:
-                    acc.update(kwargs)
-                    break
-            save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-
-    def get_servers(self) -> List[dict]:
-        if not self._ready:
-            return []
-        out = []
-        for g in self.client.guilds:
-            vcs = [{"id": str(vc.id), "name": vc.name} for vc in g.voice_channels]
-            out.append({"id": str(g.id), "name": g.name, "voice_channels": vcs})
-        return out
-
-    def _get_voice_client(self):
-        for vc in self.client.voice_clients:
-            if self.target_guild_id is None or vc.guild.id == self.target_guild_id:
-                return vc
-        return self.client.voice_clients[0] if self.client.voice_clients else None
-
-    async def _vc_watchdog(self):
-        while not self.client.is_closed() and not self._stopped:
+    def stop(self) -> None:
+        self.stop_requested = True
+        self.running = False
+        self.connected = False
+        if self.loop and not self.loop.is_closed():
+            fut = asyncio.run_coroutine_threadsafe(self._shutdown(), self.loop)
             try:
-                if self._vc_lock.locked():
-                    await asyncio.sleep(6)
-                    continue
-                if self.stay_247 and self.target_vc_id and not self._manual_leave:
-                    vc = self._get_voice_client()
-                    if not vc or not vc.is_connected():
-                        add_log("WARN", f"[{self.label}] Watchdog rejoining VC {self.target_vc_id}...")
-                        joined = await self.join_vc(self.target_guild_id, self.target_vc_id)
-                        if not joined:
-                            await asyncio.sleep(15)
-                            continue
-                        with LOCK:
-                            should_play = AUDIO_STATE["playing"]
-                            sm = AUDIO_STATE["source_mode"]
-                            yu = AUDIO_STATE["yt_url"]
-                            fp = AUDIO_STATE["audio_file_path"]
-                            vol = AUDIO_STATE["volume"]
-                            flt = dict(AUDIO_STATE["filters"])
-                        if should_play:
-                            await asyncio.sleep(1.5)
-                            await self.play_audio(sm, yu, fp, vol, flt)
-            except Exception as exc:
-                add_log("WARN", f"[{self.label}] Watchdog rejoin error: {exc}")
-                await asyncio.sleep(15)
-                continue
-            await asyncio.sleep(6)
+                fut.result(timeout=8)
+            except Exception:
+                pass
+            self.loop.call_soon_threadsafe(self.loop.stop)
 
-    async def join_vc(self, guild_id: Optional[int], vc_id: int) -> bool:
-        async with self._vc_lock:
-            if not self._ready:
-                add_log("WARN", f"[{self.label}] Client not ready yet.")
-                return False
-            channel = self.client.get_channel(vc_id)
-            if not channel or not isinstance(channel, discord.VoiceChannel):
-                add_log("ERROR", f"[{self.label}] Voice channel {vc_id} not found.")
-                return False
+    async def _shutdown(self) -> None:
+        try:
+            if self.voice_client and self.voice_client.is_connected():
+                await self.voice_client.disconnect(force=True)
+        except Exception:
+            pass
+        try:
+            if self.client and not self.client.is_closed():
+                await self.client.close()
+        except Exception:
+            pass
 
-            self._manual_leave = False
-            self.target_guild_id = channel.guild.id
-            self.target_vc_id = channel.id
+    def _run_loop(self) -> None:
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        self.running = True
+        try:
+            self.loop.run_until_complete(self._watchdog())
+        finally:
+            self.running = False
+            self.connected = False
+            if not self.loop.is_closed():
+                self.loop.close()
 
-            try:
-                vc = self._get_voice_client()
-                if vc and vc.is_connected():
-                    if vc.channel.id != channel.id:
-                        await vc.move_to(channel)
-                else:
-                    for old_vc in list(self.client.voice_clients):
-                        try:
-                            await old_vc.disconnect(force=True)
-                        except Exception:
-                            pass
-                    vc = await channel.connect(
-                        reconnect=True,
-                        timeout=45.0,
-                        self_mute=self.self_mute,
-                        self_deaf=self.self_deaf,
-                    )
+    async def _watchdog(self) -> None:
+        backoff = 5
+        while not self.stop_requested:
+            vars_data = read_json(VARIABLES_FILE, {})
+            stay_24_7 = bool(vars_data.get("presence", {}).get("stay_24_7", True))
 
-                for _ in range(6):
-                    await asyncio.sleep(0.5)
-                    vc = self._get_voice_client()
-                    if vc and vc.is_connected():
-                        break
-                else:
-                    add_log("ERROR", f"[{self.label}] VC handshake timed out.")
-                    return False
+            client = discord.Client()
+            self.client = client
 
-                self._update_account_meta(
-                    connected=True,
-                    server_id=str(channel.guild.id),
-                    server_name=channel.guild.name,
-                    vc_id=str(channel.id),
-                    vc_name=channel.name,
-                    target_guild_id=self.target_guild_id,
-                    target_vc_id=self.target_vc_id,
+            @client.event
+            async def on_ready() -> None:
+                self.connected = True
+                self.last_error = None
+                self.user_info = {
+                    "id": str(getattr(client.user, "id", "")),
+                    "username": str(getattr(client.user, "name", "unknown")),
+                    "guilds": len(getattr(client, "guilds", [])),
+                }
+                self.manager.update_account_runtime(
+                    self.account_id,
+                    status="online",
+                    username=self.user_info["username"],
+                    discord_id=self.user_info["id"],
+                    guilds_count=self.user_info["guilds"],
+                    error=None,
                 )
-                add_log("ACTION", f"[{self.label}] Joined VC: {channel.guild.name} / {channel.name}")
-                return True
+                add_log("info", f"Connected as {self.user_info['username']}", self.account_id)
+                await self._apply_presence(vars_data.get("presence", {}))
+
+                acc = self.manager.get_account(self.account_id) or {}
+                vc = acc.get("voice") or {}
+                if vc.get("guild_id") and vc.get("channel_id"):
+                    try:
+                        await self._join_vc(
+                            str(vc["guild_id"]),
+                            str(vc["channel_id"]),
+                            bool(vc.get("self_mute", False)),
+                            bool(vc.get("self_deaf", False)),
+                        )
+                    except Exception as exc:
+                        add_log("warn", f"VC restore failed: {exc}", self.account_id)
+
+            try:
+                await client.start(self.token)
             except Exception as exc:
-                add_log("ERROR", f"[{self.label}] Join VC error: {exc}")
-                return False
+                self.connected = False
+                self.last_error = str(exc)
+                self.manager.update_account_runtime(
+                    self.account_id,
+                    status="error",
+                    error=self.last_error,
+                )
+                add_log("error", f"Worker error: {exc}", self.account_id)
 
-    async def leave_vc(self):
-        async with self._vc_lock:
-            self._manual_leave = True
-            self.target_vc_id = None
-            for vc in list(self.client.voice_clients):
-                try:
-                    await vc.disconnect(force=True)
-                except Exception:
-                    pass
-            self.streaming = False
-            self._update_account_meta(vc_id="", vc_name="", target_vc_id=None, streaming=False)
-            add_log("ACTION", f"[{self.label}] Left VC.")
+            if self.stop_requested:
+                break
+            if not stay_24_7:
+                self.manager.update_account_runtime(self.account_id, status="offline")
+                break
 
-    async def set_voice_flags(self, mute: Optional[bool] = None, deaf: Optional[bool] = None):
-        if mute is not None:
-            self.self_mute = mute
-        if deaf is not None:
-            self.self_deaf = deaf
-        vc = self._get_voice_client()
-        if vc and vc.guild:
-            await vc.guild.change_voice_state(
-                channel=vc.channel,
-                self_mute=self.self_mute,
-                self_deaf=self.self_deaf,
-            )
-            add_log("INFO", f"[{self.label}] Voice state updated (mute={self.self_mute}, deaf={self.self_deaf}).")
+            self.manager.update_account_runtime(self.account_id, status="reconnecting")
+            add_log("warn", f"Reconnect watchdog sleeping {backoff}s", self.account_id)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 60)
 
-    async def update_presence(self, presence: str, emoji: str, text: str, clear_status: bool = False):
-        if not self._ready:
-            add_log("WARN", f"[{self.label}] Worker not ready yet; status queued.")
-            self.presence = (presence or "online").lower()
-            if clear_status:
-                self.custom_emoji = ""
-                self.custom_status = ""
-            else:
-                self.custom_emoji = (emoji or "").strip()
-                self.custom_status = (text or "").strip()
-            self._update_account_meta(
-                presence=self.presence,
-                custom_emoji=self.custom_emoji,
-                custom_status=self.custom_status,
-            )
+    async def _apply_presence(self, presence: Dict[str, Any]) -> None:
+        if not self.client or not self.connected:
             return
+        status_map = {
+            "online": discord.Status.online,
+            "idle": discord.Status.idle,
+            "dnd": discord.Status.dnd,
+            "invisible": discord.Status.invisible,
+        }
+        status = status_map.get((presence.get("status") or "online").lower(), discord.Status.online)
+        text = (presence.get("activity_text") or "").strip()
+        activity = discord.CustomActivity(name=text) if text else None
+        await self.client.change_presence(status=status, activity=activity)
 
-        self.presence = (presence or "online").lower()
-        if clear_status:
-            self.custom_emoji = ""
-            self.custom_status = ""
-            activity = None
+    async def _join_vc(
+        self,
+        guild_id: str,
+        channel_id: str,
+        self_mute: bool = False,
+        self_deaf: bool = False,
+    ) -> None:
+        if not self.client or not self.connected:
+            raise RuntimeError("Client not connected")
+        guild = self.client.get_guild(int(guild_id))
+        if not guild:
+            raise RuntimeError(f"Guild {guild_id} not found")
+        channel = guild.get_channel(int(channel_id))
+        if not channel:
+            raise RuntimeError(f"Channel {channel_id} not found")
+
+        if self.voice_client and self.voice_client.is_connected():
+            await self.voice_client.move_to(channel)
         else:
-            self.custom_emoji = (emoji or "").strip()
-            self.custom_status = (text or "").strip()
-            activity = build_custom_activity(self.custom_emoji, self.custom_status)
-
-        try:
-            await self.client.change_presence(status=map_presence(self.presence), activity=activity)
-            self._update_account_meta(
-                presence=self.presence,
-                custom_emoji=self.custom_emoji,
-                custom_status=self.custom_status,
+            self.voice_client = await channel.connect(
+                reconnect=True,
+                self_mute=self_mute,
+                self_deaf=self_deaf,
             )
-            add_log("ACTION", f"[{self.label}] Presence updated to {self.presence}.")
-        except Exception as exc:
-            add_log("ERROR", f"[{self.label}] Status update failed: {exc}")
 
-    async def play_audio(self, source_mode: str, yt_url: str, file_path: str, volume: int, filters: dict):
-        async with self._play_lock:
-            vc = self._get_voice_client()
-            if not vc or not vc.is_connected():
-                add_log("ERROR", f"[{self.label}] Not in VC; aborting play.")
-                with LOCK:
-                    AUDIO_STATE["playing"] = False
-                return
+        await guild.change_voice_state(
+            channel=channel,
+            self_mute=self_mute,
+            self_deaf=self_deaf,
+        )
+        self.voice_state = {
+            "guild_id": str(guild_id),
+            "channel_id": str(channel_id),
+            "self_mute": self_mute,
+            "self_deaf": self_deaf,
+        }
+        self.manager.update_account_runtime(self.account_id, voice=self.voice_state)
 
-            if source_mode == "file":
-                if not file_path or not os.path.exists(file_path):
-                    add_log("ERROR", f"[{self.label}] Audio file missing.")
-                    return
-                stream_url = file_path
-                before_opts = "-nostdin"
-            else:
-                if not yt_url:
-                    add_log("ERROR", f"[{self.label}] YT URL empty.")
-                    return
-                stream_url = await self.loop.run_in_executor(None, extract_yt_audio_url, yt_url)
-                if not stream_url:
-                    with LOCK:
-                        AUDIO_STATE["playing"] = False
-                    return
-                before_opts = FFMPEG_BEFORE_OPTS
+    async def _leave_vc(self) -> None:
+        if self.voice_client and self.voice_client.is_connected():
+            await self.voice_client.disconnect(force=True)
+        self.voice_client = None
+        self.voice_state = {
+            "guild_id": None,
+            "channel_id": None,
+            "self_mute": False,
+            "self_deaf": False,
+        }
+        self.manager.update_account_runtime(self.account_id, voice=self.voice_state)
 
-            if vc.is_playing() or vc.is_paused():
-                vc.stop()
-
-            try:
-                source = discord.FFmpegPCMAudio(
-                    stream_url,
-                    executable=FFMPEG_BIN,
-                    before_options=before_opts,
-                    options=build_ffmpeg_options(volume, filters),
+    async def _set_voice_flags(self, self_mute: Optional[bool] = None, self_deaf: Optional[bool] = None) -> None:
+        if self_mute is not None:
+            self.voice_state["self_mute"] = bool(self_mute)
+        if self_deaf is not None:
+            self.voice_state["self_deaf"] = bool(self_deaf)
+        guild_id = self.voice_state.get("guild_id")
+        channel_id = self.voice_state.get("channel_id")
+        if self.client and guild_id and channel_id:
+            guild = self.client.get_guild(int(guild_id))
+            channel = guild.get_channel(int(channel_id)) if guild else None
+            if guild and channel:
+                await guild.change_voice_state(
+                    channel=channel,
+                    self_mute=self.voice_state["self_mute"],
+                    self_deaf=self.voice_state["self_deaf"],
                 )
-            except Exception as exc:
-                add_log("ERROR", f"[{self.label}] FFmpeg init failed: {exc}")
-                return
+        self.manager.update_account_runtime(self.account_id, voice=self.voice_state)
 
-            def _after(err):
-                if err:
-                    add_log("ERROR", f"[{self.label}] FFmpeg after error: {err}")
-                current_vc = self._get_voice_client()
-                if not current_vc or not current_vc.is_connected() or self._manual_leave:
-                    return
-                with LOCK:
-                    should_loop = AUDIO_STATE["loop"] and AUDIO_STATE["playing"]
-                    sm = AUDIO_STATE["source_mode"]
-                    yu = AUDIO_STATE["yt_url"]
-                    fp = AUDIO_STATE["audio_file_path"]
-                    vol = AUDIO_STATE["volume"]
-                    flt = dict(AUDIO_STATE["filters"])
-                if should_loop and not self.client.is_closed():
-                    asyncio.run_coroutine_threadsafe(
-                        self.play_audio(sm, yu, fp, vol, flt), self.loop
+    async def _play_audio(
+        self,
+        playable_url: str,
+        volume: float,
+        loop_audio: bool,
+        audio_filter: str,
+    ) -> None:
+        if not self.voice_client or not self.voice_client.is_connected():
+            raise RuntimeError("Account is not connected to a voice channel")
+        if self.voice_client.is_playing():
+            self.voice_client.stop()
+
+        before_opts, opts = build_ffmpeg_options(volume, audio_filter)
+        source = discord.FFmpegPCMAudio(
+            playable_url,
+            before_options=before_opts,
+            options=opts,
+        )
+
+        def after_play(err: Optional[Exception]) -> None:
+            if err:
+                add_log("error", f"Audio playback error: {err}", self.account_id)
+            if loop_audio and not self.stop_requested:
+                vars_now = read_json(VARIABLES_FILE, {}).get("audio", {})
+                if vars_now.get("playing") and vars_now.get("target_account_id") == self.account_id:
+                    try:
+                        fut = asyncio.run_coroutine_threadsafe(
+                            self._play_audio(
+                                playable_url,
+                                float(vars_now.get("volume", volume)),
+                                True,
+                                str(vars_now.get("filter", audio_filter)),
+                            ),
+                            self.loop,
+                        )
+                        fut.result(timeout=10)
+                    except Exception:
+                        pass
+
+        self.voice_client.play(source, after=after_play)
+
+    def run_coro(self, coro: Any, timeout: float = 20.0) -> Any:
+        if not self.loop or self.loop.is_closed():
+            raise RuntimeError("Worker event loop is not running")
+        fut = asyncio.run_coroutine_threadsafe(coro, self.loop)
+        return fut.result(timeout=timeout)
+
+
+class SwarmManager:
+    def __init__(self) -> None:
+        self.workers: Dict[str, SelfBotWorker] = {}
+        self.lock = threading.RLock()
+
+    def validate_token(self, token: str) -> Tuple[bool, str, Dict[str, Any]]:
+        clean = (token or "").strip()
+        if len(clean) < 24 or "." not in clean:
+            return False, "Malformed token format", {}
+        try:
+            resp = requests.get(
+                "https://discord.com/api/v10/users/@me",
+                headers={"Authorization": clean, "User-Agent": "Mozilla/5.0"},
+                timeout=8,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return True, "Valid", {
+                    "id": str(data.get("id", "")),
+                    "username": str(data.get("username", "")),
+                }
+            return False, f"Discord rejected token (HTTP {resp.status_code})", {}
+        except Exception as exc:
+            return False, f"Token validation error: {exc}", {}
+
+    def get_account(self, account_id: str) -> Optional[Dict[str, Any]]:
+        data = read_json(ACCOUNTS_FILE, {"accounts": []})
+        for acc in data.get("accounts", []):
+            if acc.get("id") == account_id:
+                return acc
+        return None
+
+    def update_account_runtime(self, account_id: str, **updates: Any) -> None:
+        with self.lock:
+            data = read_json(ACCOUNTS_FILE, {"accounts": []})
+            changed = False
+            for acc in data.get("accounts", []):
+                if acc.get("id") == account_id:
+                    acc.update(updates)
+                    acc["updated_at"] = utc_now()
+                    changed = True
+                    break
+            if changed:
+                atomic_write_json(ACCOUNTS_FILE, data)
+
+    def start_workers_from_disk(self) -> None:
+        data = read_json(ACCOUNTS_FILE, {"accounts": []})
+        for acc in data.get("accounts", []):
+            if acc.get("token"):
+                self.ensure_worker(acc["id"], acc["token"])
+
+    def ensure_worker(self, account_id: str, token: str) -> SelfBotWorker:
+        with self.lock:
+            existing = self.workers.get(account_id)
+            if existing and existing.thread and existing.thread.is_alive():
+                return existing
+            worker = SelfBotWorker(account_id, token, self)
+            self.workers[account_id] = worker
+            worker.start()
+            return worker
+
+    def stop_worker(self, account_id: str) -> None:
+        with self.lock:
+            worker = self.workers.pop(account_id, None)
+            if worker:
+                worker.stop()
+
+    def join_invites_paced(self, account_ids: List[str], invites: List[str], delay_sec: float = 4.0) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+        delay = max(1.5, min(30.0, float(delay_sec)))
+        for acc_id in account_ids:
+            acc = self.get_account(acc_id)
+            if not acc or not acc.get("token"):
+                results.append({"account_id": acc_id, "ok": False, "error": "Account missing"})
+                continue
+            for raw_inv in invites:
+                code = raw_inv.strip().rstrip("/").split("/")[-1]
+                if not code:
+                    continue
+                try:
+                    resp = requests.post(
+                        f"https://discord.com/api/v10/invites/{code}",
+                        headers={"Authorization": acc["token"], "Content-Type": "application/json"},
+                        json={},
+                        timeout=12,
                     )
-
-            vc.play(source, after=_after)
-            add_log("ACTION", f"[{self.label}] Started FFmpeg stream ({source_mode}).")
-
-    async def stop_audio(self):
-        vc = self._get_voice_client()
-        if vc and (vc.is_playing() or vc.is_paused()):
-            vc.stop()
-        add_log("WARN", f"[{self.label}] Stopped audio.")
-
-    async def shutdown(self):
-        self._stopped = True
-        self.stay_247 = False
-        try:
-            await self.leave_vc()
-        except Exception:
-            pass
-        try:
-            await self.client.close()
-        except Exception:
-            pass
+                    ok = resp.status_code in (200, 201)
+                    results.append({
+                        "account_id": acc_id,
+                        "invite": code,
+                        "status": resp.status_code,
+                        "ok": ok,
+                    })
+                    add_log("info" if ok else "warn", f"Invite {code} -> HTTP {resp.status_code}", acc_id)
+                except Exception as exc:
+                    results.append({"account_id": acc_id, "invite": code, "ok": False, "error": str(exc)})
+                    add_log("error", f"Invite {code} failed: {exc}", acc_id)
+                time.sleep(delay)
+        return results
 
 
-def run_coro(acc_id: str, coro):
-    worker = BOT_CLIENTS.get(acc_id)
-    if worker and worker.loop.is_running():
-        asyncio.run_coroutine_threadsafe(coro, worker.loop)
+swarm = SwarmManager()
+app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
 
 
-def iter_scoped_targets(auth: dict, target: str) -> List[SelfBotWorker]:
-    allowed_ids = [a["id"] for a in get_scoped_accounts(auth)]
-    if target == "ALL":
-        return [BOT_CLIENTS[aid] for aid in allowed_ids if aid in BOT_CLIENTS]
-    if target in allowed_ids and target in BOT_CLIENTS:
-        return [BOT_CLIENTS[target]]
-    return []
+def get_auth_context() -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return None, None
+    token = auth.split(" ", 1)[1].strip()
+    if not token:
+        return None, None
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    session = users_data.get("sessions", {}).get(token)
+    if not session:
+        return None, None
+    username = session.get("username")
+    user = users_data.get("users", {}).get(username)
+    if not user:
+        return None, None
+    return username, user
 
 
-def collect_servers(scoped_accounts: List[dict]) -> List[dict]:
-    allowed = {a["id"] for a in scoped_accounts}
-    seen = {}
-    for aid, w in BOT_CLIENTS.items():
-        if aid not in allowed:
-            continue
-        for s in w.get_servers():
-            if s["id"] not in seen:
-                seen[s["id"]] = s
-    return list(seen.values())
+def require_auth(min_role: str = "user"):
+    def decorator(fn):
+        def wrapper(*args, **kwargs):
+            username, user = get_auth_context()
+            if not username or not user:
+                return jsonify({"error": "Unauthorized"}), 401
+            if ROLE_HIERARCHY.get(user.get("role", "user"), 0) < ROLE_HIERARCHY.get(min_role, 1):
+                return jsonify({"error": "Forbidden"}), 403
+            request.current_username = username  # type: ignore[attr-defined]
+            request.current_user = user  # type: ignore[attr-defined]
+            return fn(*args, **kwargs)
+        wrapper.__name__ = fn.__name__
+        return wrapper
+    return decorator
 
 
-def restore_saved_workers():
-    with LOCK:
-        snapshot = [dict(a) for a in ACCOUNTS]
-    for acc in snapshot:
-        tok = clean_token(acc.get("token", ""))
-        if not tok:
-            continue
-        worker = SelfBotWorker(acc["id"], acc.get("username", "Account"), tok)
-        worker.stay_247 = bool(acc.get("stay_247", False))
-        worker.presence = acc.get("presence", "online")
-        worker.custom_emoji = acc.get("custom_emoji", "")
-        worker.custom_status = acc.get("custom_status", "")
-        worker.streaming = bool(acc.get("streaming", False))
-        if acc.get("target_guild_id"):
-            worker.target_guild_id = int(acc["target_guild_id"])
-        if acc.get("target_vc_id"):
-            worker.target_vc_id = int(acc["target_vc_id"])
-        worker.start()
+def compute_quota_summary(username: str, user: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = read_json(CONFIG_FILE, {"globalBotCap": 250})
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    all_users = users_data.get("users", {})
+    accounts = read_json(ACCOUNTS_FILE, {"accounts": []}).get("accounts", [])
+
+    role = user.get("role", "user")
+    if role == "admin":
+        used = len(accounts)
+        cap = int(cfg.get("globalBotCap", 250))
+    elif role == "reseller":
+        managed = {username} | {
+            u_name for u_name, u_obj in all_users.items() if u_obj.get("parent") == username
+        }
+        used = sum(
+            1 for a in accounts
+            if a.get("owner") in managed or a.get("assigned_to") in managed
+        )
+        cap = int(user.get("quota", 0))
+    else:
+        used = sum(
+            1 for a in accounts
+            if a.get("owner") == username or a.get("assigned_to") == username
+        )
+        cap = int(user.get("quota", 0))
+
+    return {"used": used, "limit": cap, "remaining": max(0, cap - used)}
+
+
+def sanitize_account(acc: Dict[str, Any]) -> Dict[str, Any]:
+    item = {k: v for k, v in acc.items() if k != "token"}
+    item["token_masked"] = mask_token(acc.get("token", ""))
+    return item
 
 
 @app.route("/")
-@app.route("/index.html")
 def index():
-    static_index = os.path.join(BASE_DIR, "static", "index.html")
-    if os.path.exists(static_index):
-        return send_from_directory("static", "index.html")
-    root_index = os.path.join(BASE_DIR, "index.html")
-    if os.path.exists(root_index):
-        return send_from_directory(BASE_DIR, "index.html")
-    return "index.html not found", 404
+    return send_from_directory(str(STATIC_DIR), "index.html")
 
 
 @app.route("/health")
 def health():
-    return jsonify({"ok": True, "ffmpeg": bool(shutil.which("ffmpeg")), "max_total_bots": MAX_TOTAL_BOTS})
+    return jsonify({"status": "ok", "ts": utc_now()})
 
 
 @app.route("/api/auth/login", methods=["POST"])
-def login():
-    data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
-    password = data.get("password") or ""
-    with LOCK:
-        user = USERS.get(username)
-    if not user or not secrets.compare_digest(password, user.get("password", "")):
+def api_login():
+    payload = request.get_json(silent=True) or {}
+    username = (payload.get("username") or "").strip()
+    password = payload.get("password") or ""
+
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    user = users_data.get("users", {}).get(username)
+    if not user or not check_password_hash(user.get("password_hash", ""), password):
         return jsonify({"error": "Invalid credentials"}), 401
-    token = secrets.token_hex(24)
-    role = user.get("role", "user")
-    with LOCK:
-        SESSIONS[token] = {"username": username, "role": role, "created": time.time()}
-    add_log("ACTION", f"Operator '{username}' ({role}) logged in.")
-    return jsonify({"token": token, "username": username, "role": role})
+
+    token = secrets.token_urlsafe(32)
+    users_data.setdefault("sessions", {})[token] = {
+        "username": username,
+        "created_at": utc_now(),
+    }
+    atomic_write_json(USERS_FILE, users_data)
+    add_log("info", f"User '{username}' logged in")
+    return jsonify({
+        "token": token,
+        "username": username,
+        "role": user.get("role", "user"),
+    })
 
 
-@app.route("/api/users", methods=["GET"])
-def list_users():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    role = auth.get("role")
-    uname = auth.get("username")
-    if role not in ("admin", "reseller"):
-        return jsonify({"error": "Insufficient permissions"}), 403
-    with LOCK:
+@app.route("/api/auth/profile", methods=["POST"])
+@require_auth("user")
+def api_update_profile():
+    payload = request.get_json(silent=True) or {}
+    current_username: str = request.current_username  # type: ignore[attr-defined]
+    dashboard_name = (payload.get("dashboard_name") or "").strip()
+    new_username = (payload.get("new_username") or "").strip()
+    new_password = payload.get("new_password") or ""
+
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    users = users_data.get("users", {})
+    user = users.get(current_username)
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+
+    if dashboard_name:
+        user["dashboard_name"] = dashboard_name
+        if user.get("role") == "admin":
+            sync_config_branding(dashboard_name)
+
+    if new_password:
+        if len(new_password) < 6:
+            return jsonify({"error": "Password must be at least 6 characters"}), 400
+        user["password_hash"] = generate_password_hash(new_password)
+
+    active_username = current_username
+    if new_username and new_username != current_username:
+        if new_username in users:
+            return jsonify({"error": "Username already exists"}), 409
+        atomic_write_json(USERS_FILE, users_data)
+        migrate_user_identity(current_username, new_username, None)
+        active_username = new_username
+        users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+        users = users_data.get("users", {})
+    else:
+        atomic_write_json(USERS_FILE, users_data)
+
+    add_log("info", f"Profile updated for '{active_username}'")
+    return jsonify({
+        "ok": True,
+        "username": active_username,
+        "dashboard_name": users[active_username].get("dashboard_name"),
+    })
+
+
+@app.route("/api/users", methods=["GET", "POST"])
+@require_auth("reseller")
+def api_users():
+    actor_name: str = request.current_username  # type: ignore[attr-defined]
+    actor: Dict[str, Any] = request.current_user  # type: ignore[attr-defined]
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    users = users_data.get("users", {})
+
+    if request.method == "GET":
         out = []
-        for u_name, u in USERS.items():
-            u_role = u.get("role", "user")
-            if role == "reseller" and not (u_role == "user" and u.get("owner") == uname):
-                continue
-            out.append({
-                "username": u_name,
-                "role": u_role,
-                "owner": u.get("owner", ""),
-                "max_bots": int(u.get("max_bots", 0) or 0),
-                "allocated_bots": int(u.get("allocated_bots", 0) or 0),
-                "assigned_count": user_assigned_bots_count(u_name),
-                "used_bots": reseller_used_bots(u_name) if u_role == "reseller" else 0,
-            })
-    return jsonify({"users": out, "max_total_bots": MAX_TOTAL_BOTS})
+        for uname, u in users.items():
+            if actor.get("role") == "admin" or u.get("parent") == actor_name or uname == actor_name:
+                out.append({
+                    "username": uname,
+                    "role": u.get("role", "user"),
+                    "quota": int(u.get("quota", 0)),
+                    "parent": u.get("parent"),
+                })
+        return jsonify({"users": out})
+
+    payload = request.get_json(silent=True) or {}
+    uname = (payload.get("username") or "").strip()
+    password = payload.get("password") or ""
+    role = (payload.get("role") or "user").lower()
+    quota = max(0, int(payload.get("quota", 5)))
+
+    if not uname or len(password) < 6:
+        return jsonify({"error": "Username and password (min 6 chars) required"}), 400
+    if uname in users:
+        return jsonify({"error": "User already exists"}), 409
+    if actor.get("role") != "admin" and role != "user":
+        return jsonify({"error": "Resellers can only create user accounts"}), 403
+
+    users[uname] = {
+        "username": uname,
+        "password_hash": generate_password_hash(password),
+        "role": role if role in ROLE_HIERARCHY else "user",
+        "quota": quota,
+        "parent": actor_name,
+        "dashboard_name": actor.get("dashboard_name", "SwarmOps Command"),
+        "created_at": utc_now(),
+    }
+    atomic_write_json(USERS_FILE, users_data)
+    add_log("info", f"Created {role} '{uname}' (quota={quota}) by '{actor_name}'")
+    return jsonify({"ok": True, "username": uname, "role": role, "quota": quota}), 201
 
 
-@app.route("/api/users", methods=["POST"])
-def create_user():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    actor_role = auth.get("role")
-    actor_name = auth.get("username")
-    if actor_role not in ("admin", "reseller"):
-        return jsonify({"error": "Insufficient permissions"}), 403
-    data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
-    password = data.get("password") or ""
-    role = (data.get("role") or "user").strip().lower()
-    if role == "admin":
-        return jsonify({"error": "Only reseller and user accounts can be created"}), 400
-    if role not in CREATABLE_ROLES:
-        role = "user"
-    if not username or len(password) < 4:
-        return jsonify({"error": "Username and password (min 4 chars) required"}), 400
-    quota = max(0, int(data.get("quota", 0) or 0))
-    with LOCK:
-        if username in USERS:
-            return jsonify({"error": "User already exists"}), 409
-        if actor_role == "admin":
-            if role == "reseller":
-                current_caps = sum(int(u.get("max_bots", 0) or 0) for u in USERS.values() if u.get("role") == "reseller")
-                if current_caps + quota > MAX_TOTAL_BOTS:
-                    return jsonify({"error": f"Exceeds global limit ({MAX_TOTAL_BOTS})"}), 400
-                USERS[username] = {"username": username, "password": password, "role": "reseller", "max_bots": quota}
-            else:
-                USERS[username] = {"username": username, "password": password, "role": "user", "owner": actor_name, "allocated_bots": quota}
-        else:
-            if role != "user":
-                return jsonify({"error": "Resellers can only create user accounts"}), 403
-            cap = int(USERS[actor_name].get("max_bots", 0) or 0)
-            if reseller_allocated_to_users(actor_name) + quota > cap:
-                return jsonify({"error": f"Exceeds reseller quota ({cap})"}), 400
-            USERS[username] = {"username": username, "password": password, "role": "user", "owner": actor_name, "allocated_bots": quota}
-        save_json_file(USERS_FILE, USERS)
-    add_log("ACTION", f"'{actor_name}' created '{username}' ({role}, quota={quota}).")
-    return jsonify({"ok": True, "username": username, "role": role, "quota": quota})
+@app.route("/api/users/<target_username>", methods=["PATCH", "DELETE"])
+@require_auth("reseller")
+def api_user_detail(target_username: str):
+    actor_name: str = request.current_username  # type: ignore[attr-defined]
+    actor: Dict[str, Any] = request.current_user  # type: ignore[attr-defined]
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    users = users_data.get("users", {})
+    target = users.get(target_username)
+    if not target:
+        return jsonify({"error": "User not found"}), 404
+    if actor.get("role") != "admin" and target.get("parent") != actor_name:
+        return jsonify({"error": "Forbidden"}), 403
 
+    if request.method == "DELETE":
+        if target_username == actor_name:
+            return jsonify({"error": "Cannot delete self"}), 400
+        del users[target_username]
+        atomic_write_json(USERS_FILE, users_data)
+        return jsonify({"ok": True})
 
-@app.route("/api/users/<username>/quota", methods=["POST"])
-def update_quota(username):
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    actor_role = auth.get("role")
-    actor_name = auth.get("username")
-    if actor_role not in ("admin", "reseller"):
-        return jsonify({"error": "Insufficient permissions"}), 403
-    data = request.get_json(silent=True) or {}
-    quota = max(0, int(data.get("quota", 0) or 0))
-    with LOCK:
-        target = USERS.get(username)
-        if not target:
-            return jsonify({"error": "User not found"}), 404
-        t_role = target.get("role")
-        if actor_role == "admin" and t_role == "reseller":
-            if quota < reseller_used_bots(username):
-                return jsonify({"error": "Quota below currently owned bots"}), 400
-            other_caps = sum(int(u.get("max_bots", 0) or 0) for n, u in USERS.items() if n != username and u.get("role") == "reseller")
-            if other_caps + quota > MAX_TOTAL_BOTS:
-                return jsonify({"error": f"Exceeds global limit ({MAX_TOTAL_BOTS})"}), 400
-            target["max_bots"] = quota
-        elif t_role == "user" and (actor_role == "admin" or target.get("owner") == actor_name):
-            if quota < user_assigned_bots_count(username):
-                return jsonify({"error": "Quota below currently assigned bots"}), 400
-            owner = target.get("owner")
-            if owner in USERS and USERS[owner].get("role") == "reseller":
-                cap = int(USERS[owner].get("max_bots", 0) or 0)
-                if reseller_allocated_to_users(owner, exclude_user=username) + quota > cap:
-                    return jsonify({"error": f"Exceeds reseller quota ({cap})"}), 400
-            target["allocated_bots"] = quota
-        else:
-            return jsonify({"error": "Forbidden"}), 403
-        save_json_file(USERS_FILE, USERS)
-    add_log("ACTION", f"'{actor_name}' updated bot limit for '{username}' to {quota}.")
-    return jsonify({"ok": True})
-
-
-@app.route("/api/users/<username>", methods=["DELETE"])
-def delete_user(username):
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    if username == auth["username"]:
-        return jsonify({"error": "Cannot delete active user"}), 400
-    with LOCK:
-        target = USERS.get(username)
-        if not target:
-            return jsonify({"error": "User not found"}), 404
-        if auth["role"] == "reseller" and not (target.get("role") == "user" and target.get("owner") == auth["username"]):
-            return jsonify({"error": "Forbidden"}), 403
-        for acc in ACCOUNTS:
-            if acc.get("assigned_to") == username:
-                acc["assigned_to"] = ""
-        USERS.pop(username)
-        save_json_file(USERS_FILE, USERS)
-        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-    return jsonify({"ok": True})
+    payload = request.get_json(silent=True) or {}
+    if "quota" in payload:
+        target["quota"] = max(0, int(payload["quota"]))
+    if actor.get("role") == "admin" and "role" in payload and payload["role"] in ROLE_HIERARCHY:
+        target["role"] = payload["role"]
+    atomic_write_json(USERS_FILE, users_data)
+    return jsonify({"ok": True, "username": target_username, "quota": target["quota"]})
 
 
 @app.route("/api/state")
-def get_state():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    with LOCK:
-        scoped = get_scoped_accounts(auth)
-        audio_safe = {k: v for k, v in AUDIO_STATE.items() if k != "audio_file_path"}
-        stream_copy = dict(STREAM_STATE)
-        logs_copy = list(LOGS[-100:])
-        vars_copy = dict(VARIABLES)
-        accs_copy = [{k: v for k, v in a.items() if k != "token"} for a in scoped]
-        users_for_assign = [
-            {"username": n, "allocated_bots": int(u.get("allocated_bots", 0) or 0)}
-            for n, u in USERS.items()
-            if u.get("role") == "user" and (auth["role"] == "admin" or u.get("owner") == auth["username"])
-        ]
-        quota_info = {
-            "max_total_bots": MAX_TOTAL_BOTS,
-            "total_bots": len(ACCOUNTS),
-            "my_max_bots": auth["max_bots"],
-            "my_used_bots": reseller_used_bots(auth["username"]) if auth["role"] == "reseller" else len(scoped),
-            "my_allocated_bots": auth["allocated_bots"],
-        }
+@require_auth("user")
+def api_state():
+    username: str = request.current_username  # type: ignore[attr-defined]
+    user: Dict[str, Any] = request.current_user  # type: ignore[attr-defined]
+    role = user.get("role", "user")
+
+    cfg = read_json(CONFIG_FILE, {"dashboardName": "SwarmOps Command", "botName": "SelfBot Swarm", "globalBotCap": 250})
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    all_users = users_data.get("users", {})
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+    vars_data = read_json(VARIABLES_FILE, {})
+
+    accounts = acc_data.get("accounts", [])
+    if role == "admin":
+        visible_accounts = accounts
+    elif role == "reseller":
+        managed = {username} | {u for u, obj in all_users.items() if obj.get("parent") == username}
+        visible_accounts = [a for a in accounts if a.get("owner") in managed or a.get("assigned_to") in managed]
+    else:
+        visible_accounts = [a for a in accounts if a.get("owner") == username or a.get("assigned_to") == username]
+
+    servers: List[Dict[str, Any]] = []
+    seen_guilds = set()
+    for acc_id, worker in swarm.workers.items():
+        if not worker.client or not worker.connected:
+            continue
+        for g in getattr(worker.client, "guilds", []):
+            gid = str(g.id)
+            if gid not in seen_guilds:
+                seen_guilds.add(gid)
+                servers.append({
+                    "id": gid,
+                    "name": g.name,
+                    "channels": [
+                        {"id": str(c.id), "name": c.name, "type": str(c.type)}
+                        for c in getattr(g, "voice_channels", [])
+                    ],
+                })
+
+    assignment_users = (
+        sorted(all_users.keys())
+        if role == "admin"
+        else sorted([u for u, obj in all_users.items() if obj.get("parent") == username or u == username])
+    )
+
+    with STATE_LOCK:
+        logs = list(LOG_BUFFER)[-120:]
+
+    dash_name = user.get("dashboard_name") or cfg.get("dashboardName") or "SwarmOps Command"
     return jsonify({
-        "servers": collect_servers(scoped),
-        "accounts": accs_copy,
-        "users_for_assign": users_for_assign,
-        "quota": quota_info,
-        "audio": audio_safe,
-        "screen_share": stream_copy,
-        "variables": vars_copy,
-        "logs": logs_copy,
-        "role": auth.get("role", "user"),
-        "username": auth.get("username", ""),
+        "dashboard": {
+            "name": dash_name,
+            "bot_name": cfg.get("botName", "SelfBot Swarm"),
+            "global_bot_cap": int(cfg.get("globalBotCap", 250)),
+        },
+        "role": role,
+        "username": username,
+        "quota": compute_quota_summary(username, user),
+        "servers": servers,
+        "accounts": [sanitize_account(a) for a in visible_accounts],
+        "assignment_users": assignment_users,
+        "audio": vars_data.get("audio", {}),
+        "screen_share": vars_data.get("screen_share", {}),
+        "presence": vars_data.get("presence", {}),
+        "variables": vars_data,
+        "logs": logs,
     })
 
 
 @app.route("/api/accounts", methods=["POST"])
-def add_accounts():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    role = auth["role"]
-    uname = auth["username"]
-    if role == "user":
-        return jsonify({"error": "Users cannot add raw tokens"}), 403
-    data = request.get_json(silent=True) or {}
-    lines = [str(x).strip() for x in (data.get("raw_lines") or []) if str(x).strip()]
-    assign_to = (data.get("assign_to") or "").strip()
-    to_start = []
-    with LOCK:
-        parsed = []
-        for raw in lines:
-            if ":" in raw and not raw.startswith(("mfa.", "MTE", "MTI", "OTI", "NzE", "ODE", "ODU", "ODY", "ODc", "ODg", "ODk", "OTA", "OTE", "OTI", "OTM", "OTQ", "OTV", "OTY", "OTc", "OTg", "OTk", "MTA", "MTE")):
-                label, tok = raw.split(":", 1)
-            else:
-                label, tok = f"Account_{len(ACCOUNTS) + len(parsed) + 1}", raw
-            tok = clean_token(tok)
-            if tok:
-                parsed.append((label.strip() or f"Account_{len(ACCOUNTS) + len(parsed) + 1}", tok))
-        if not parsed:
-            return jsonify({"error": "No valid tokens"}), 400
-        if len(ACCOUNTS) + len(parsed) > MAX_TOTAL_BOTS:
-            return jsonify({"error": f"Global limit ({MAX_TOTAL_BOTS}) exceeded"}), 400
-        if role == "reseller":
-            cap = int(USERS[uname].get("max_bots", 0) or 0)
-            if reseller_used_bots(uname) + len(parsed) > cap:
-                return jsonify({"error": f"Reseller quota ({cap}) exceeded"}), 400
-        if assign_to:
-            u_alloc = int(USERS[assign_to].get("allocated_bots", 0) or 0)
-            if user_assigned_bots_count(assign_to) + len(parsed) > u_alloc:
-                return jsonify({"error": f"User quota ({u_alloc}) exceeded"}), 400
-        for label, tok in parsed:
-            acc_id = secrets.token_hex(6)
-            entry = {
-                "id": acc_id,
-                "username": label,
-                "token": tok,
-                "masked": mask_token(tok),
-                "owner": uname if role == "reseller" else DEFAULT_ADMIN_USER,
-                "assigned_to": assign_to,
-                "connected": False,
-                "streaming": False,
-                "last_error": "",
-                "server_id": "",
-                "server_name": "",
-                "vc_id": "",
-                "vc_name": "",
-                "presence": "online",
-                "custom_emoji": "",
-                "custom_status": "",
-                "stay_247": False,
-                "target_guild_id": None,
-                "target_vc_id": None,
-            }
-            ACCOUNTS.append(entry)
-            to_start.append((acc_id, label, tok))
-        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-    for acc_id, label, tok in to_start:
-        SelfBotWorker(acc_id, label, tok).start()
-    return jsonify({"ok": True, "added": len(to_start)})
+@require_auth("user")
+def api_add_account():
+    username: str = request.current_username  # type: ignore[attr-defined]
+    user: Dict[str, Any] = request.current_user  # type: ignore[attr-defined]
+    payload = request.get_json(silent=True) or {}
+
+    raw_tokens = payload.get("tokens") or []
+    if isinstance(raw_tokens, str):
+        raw_tokens = [line.strip() for line in raw_tokens.splitlines() if line.strip()]
+    assign_to = (payload.get("assigned_to") or username).strip()
+    skip_verify = bool(payload.get("skip_verify", False))
+
+    if not raw_tokens:
+        return jsonify({"error": "No tokens provided"}), 400
+
+    quota = compute_quota_summary(username, user)
+    if quota["remaining"] < len(raw_tokens):
+        return jsonify({"error": f"Quota exceeded ({quota['remaining']} slots remaining)"}), 400
+
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+    accounts = acc_data.setdefault("accounts", [])
+    created = []
+    errors = []
+
+    for tok in raw_tokens:
+        meta = {}
+        if not skip_verify:
+            ok, reason, meta = swarm.validate_token(tok)
+            if not ok:
+                errors.append({"token": mask_token(tok), "error": reason})
+                continue
+        acc_id = uuid.uuid4().hex[:12]
+        record = {
+            "id": acc_id,
+            "token": tok,
+            "owner": username,
+            "assigned_to": assign_to,
+            "status": "starting",
+            "username": meta.get("username", "pending"),
+            "discord_id": meta.get("id", ""),
+            "guilds_count": 0,
+            "voice": {"guild_id": None, "channel_id": None, "self_mute": False, "self_deaf": False},
+            "created_at": utc_now(),
+        }
+        accounts.append(record)
+        created.append(sanitize_account(record))
+        swarm.ensure_worker(acc_id, tok)
+
+    atomic_write_json(ACCOUNTS_FILE, acc_data)
+    return jsonify({"added": created, "errors": errors}), 201
 
 
-@app.route("/api/accounts/<acc_id>/assign", methods=["POST"])
-def assign_account(acc_id):
-    auth = get_auth_user()
-    if not auth or auth["role"] == "user":
+@app.route("/api/accounts/<account_id>/assign", methods=["POST"])
+@require_auth("reseller")
+def api_assign_account(account_id: str):
+    payload = request.get_json(silent=True) or {}
+    assignee = (payload.get("assigned_to") or "").strip()
+    users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
+    if assignee not in users_data.get("users", {}):
+        return jsonify({"error": "Target user not found"}), 404
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+    for acc in acc_data.get("accounts", []):
+        if acc.get("id") == account_id:
+            acc["assigned_to"] = assignee
+            atomic_write_json(ACCOUNTS_FILE, acc_data)
+            return jsonify({"ok": True, "account": sanitize_account(acc)})
+    return jsonify({"error": "Account not found"}), 404
+
+
+@app.route("/api/accounts/<account_id>", methods=["DELETE"])
+@require_auth("user")
+def api_delete_account(account_id: str):
+    username: str = request.current_username  # type: ignore[attr-defined]
+    role = request.current_user.get("role", "user")  # type: ignore[attr-defined]
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+    accounts = acc_data.get("accounts", [])
+    target = next((a for a in accounts if a.get("id") == account_id), None)
+    if not target:
+        return jsonify({"error": "Account not found"}), 404
+    if role != "admin" and username not in (target.get("owner"), target.get("assigned_to")):
         return jsonify({"error": "Forbidden"}), 403
-    data = request.get_json(silent=True) or {}
-    assign_to = (data.get("assign_to") or "").strip()
-    with LOCK:
-        acc = next((a for a in ACCOUNTS if a["id"] == acc_id), None)
-        if not acc:
-            return jsonify({"error": "Not found"}), 404
-        if auth["role"] == "reseller" and acc.get("owner") != auth["username"]:
-            return jsonify({"error": "Forbidden"}), 403
-        acc["assigned_to"] = assign_to
-        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-    return jsonify({"ok": True})
 
-
-@app.route("/api/accounts/<acc_id>", methods=["DELETE"])
-def delete_account(acc_id):
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    with LOCK:
-        acc = next((a for a in ACCOUNTS if a["id"] == acc_id), None)
-        if not acc:
-            return jsonify({"error": "Not found"}), 404
-        ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] != acc_id]
-        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-    worker = BOT_CLIENTS.pop(acc_id, None)
-    BOT_LOOPS.pop(acc_id, None)
-    if worker and worker.loop.is_running():
-        asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
+    swarm.stop_worker(account_id)
+    acc_data["accounts"] = [a for a in accounts if a.get("id") != account_id]
+    atomic_write_json(ACCOUNTS_FILE, acc_data)
     return jsonify({"ok": True})
 
 
 @app.route("/api/accounts/clear", methods=["POST"])
-def clear_accounts():
-    auth = get_auth_user()
-    if not auth or auth["role"] == "user":
-        return jsonify({"error": "Forbidden"}), 403
-    with LOCK:
-        removed_ids = [a["id"] for a in ACCOUNTS if auth["role"] == "admin" or a.get("owner") == auth["username"]]
-        ACCOUNTS[:] = [a for a in ACCOUNTS if a["id"] not in removed_ids]
-        save_json_file(ACCOUNTS_FILE, ACCOUNTS)
-    for aid in removed_ids:
-        worker = BOT_CLIENTS.pop(aid, None)
-        BOT_LOOPS.pop(aid, None)
-        if worker and worker.loop.is_running():
-            asyncio.run_coroutine_threadsafe(worker.shutdown(), worker.loop)
-    return jsonify({"ok": True, "cleared": len(removed_ids)})
-
-
-@app.route("/api/invite/join", methods=["POST"])
-def join_invite_route():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    code = extract_invite_code(data.get("invite_link", ""))
-    if not code:
-        return jsonify({"error": "Valid invite link or code required"}), 400
-    targets = iter_scoped_targets(auth, data.get("target", "ALL"))
-    if not targets:
-        return jsonify({"error": "No target accounts"}), 400
-
-    def _worker():
-        for idx, w in enumerate(targets):
-            try:
-                r = requests.post(
-                    f"https://discord.com/api/v9/invites/{code}",
-                    headers={"Authorization": w.token, "Content-Type": "application/json"},
-                    timeout=15,
-                )
-                if r.status_code in (200, 204):
-                    add_log("ACTION", f"[{w.label}] Joined invite /{code}")
-                else:
-                    add_log("ERROR", f"[{w.label}] Invite /{code} failed ({r.status_code})")
-            except Exception as exc:
-                add_log("ERROR", f"[{w.label}] Invite error: {exc}")
-            if idx < len(targets) - 1:
-                time.sleep(2.5)
-
-    threading.Thread(target=_worker, daemon=True).start()
-    return jsonify({"ok": True, "queued": len(targets)})
-
-
-@app.route("/api/stream/control", methods=["POST"])
-def stream_control():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    action = data.get("action", "stop")
-    target = data.get("target", "ALL")
-    targets = iter_scoped_targets(auth, target)
-    if action == "start":
-        with LOCK:
-            STREAM_STATE.update({
-                "active": True,
-                "source": (data.get("source") or "").strip(),
-                "quality": data.get("quality") or "720p30",
-                "share_audio": bool(data.get("share_audio", True)),
-                "server_id": str(data.get("server_id") or ""),
-                "vc_id": str(data.get("vc_id") or ""),
-            })
-        for w in targets:
-            w.streaming = True
-            w._update_account_meta(streaming=True)
-            add_log("ACTION", f"[{w.label}] Go-Live state armed ({STREAM_STATE['quality']}). Use WebRTC sidecar for video frames.")
-    else:
-        with LOCK:
-            STREAM_STATE["active"] = False
-        for w in targets:
-            w.streaming = False
-            w._update_account_meta(streaming=False)
-            add_log("INFO", f"[{w.label}] Go-Live state stopped.")
-    return jsonify({"ok": True, "screen_share": dict(STREAM_STATE)})
-
-
-@app.route("/api/status/update", methods=["POST"])
-def update_status():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    target = data.get("target", "ALL")
-    for w in iter_scoped_targets(auth, target):
-        if "stay_247" in data:
-            w.stay_247 = bool(data["stay_247"])
-            w._update_account_meta(stay_247=w.stay_247)
-        run_coro(
-            w.acc_id,
-            w.update_presence(
-                data.get("presence", w.presence),
-                data.get("custom_emoji", w.custom_emoji),
-                data.get("custom_status", w.custom_status),
-                bool(data.get("clear_status", False)),
-            ),
-        )
-    return jsonify({"ok": True})
-
-
-@app.route("/api/vc/action", methods=["POST"])
-def vc_action():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    action = data.get("action")
-    target = data.get("target", "ALL")
-    server_id = int(data["server_id"]) if str(data.get("server_id", "")).isdigit() else None
-    vc_id = int(data["vc_id"]) if str(data.get("vc_id", "")).isdigit() else None
-    for w in iter_scoped_targets(auth, target):
-        if action == "join" and vc_id:
-            run_coro(w.acc_id, w.join_vc(server_id, vc_id))
-        elif action == "leave":
-            run_coro(w.acc_id, w.leave_vc())
-        elif action == "mute":
-            run_coro(w.acc_id, w.set_voice_flags(mute=True))
-        elif action == "unmute":
-            run_coro(w.acc_id, w.set_voice_flags(mute=False))
-        elif action == "deafen":
-            run_coro(w.acc_id, w.set_voice_flags(deaf=True))
-        elif action == "undeafen":
-            run_coro(w.acc_id, w.set_voice_flags(deaf=False))
-    return jsonify({"ok": True})
-
-
-@app.route("/api/audio/upload", methods=["POST"])
-def audio_upload():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    file = request.files.get("file")
-    if not file or not file.filename:
-        return jsonify({"error": "No file provided"}), 400
-    safe = secure_filename(file.filename)
-    dest = os.path.join(UPLOAD_DIR, safe)
-    file.save(dest)
-    with LOCK:
-        AUDIO_STATE["audio_file_name"] = safe
-        AUDIO_STATE["audio_file_path"] = dest
-        AUDIO_STATE["source_mode"] = "file"
-    add_log("INFO", f"Uploaded audio file: {safe}")
-    return jsonify({"ok": True, "filename": safe})
-
-
-@app.route("/api/audio/control", methods=["POST"])
-def audio_control():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    action = data.get("action", "update")
-    target = data.get("target", "ALL")
-
-    with LOCK:
-        if "source_mode" in data:
-            AUDIO_STATE["source_mode"] = data["source_mode"]
-        if "yt_url" in data:
-            AUDIO_STATE["yt_url"] = data["yt_url"]
-        if "loop" in data:
-            AUDIO_STATE["loop"] = bool(data["loop"])
-        if "volume" in data:
-            AUDIO_STATE["volume"] = int(data["volume"])
-        if isinstance(data.get("filters"), dict):
-            AUDIO_STATE["filters"].update(data["filters"])
-        sm = AUDIO_STATE["source_mode"]
-        yu = AUDIO_STATE["yt_url"]
-        fp = AUDIO_STATE["audio_file_path"]
-        vol = AUDIO_STATE["volume"]
-        flt = dict(AUDIO_STATE["filters"])
-
-    if action == "play":
-        server_id = int(data["server_id"]) if str(data.get("server_id", "")).isdigit() else None
-        vc_id = int(data["vc_id"]) if str(data.get("vc_id", "")).isdigit() else None
-        targets = iter_scoped_targets(auth, target)
-        if not targets:
-            return jsonify({"error": "No target accounts available"}), 400
-        with LOCK:
-            AUDIO_STATE["playing"] = True
-
-        async def _join_and_play(worker: SelfBotWorker):
-            if vc_id:
-                ok = await worker.join_vc(server_id, vc_id)
-                if not ok:
-                    return
-            await worker.play_audio(sm, yu, fp, vol, flt)
-
-        for w in targets:
-            run_coro(w.acc_id, _join_and_play(w))
-    elif action == "stop":
-        with LOCK:
-            AUDIO_STATE["playing"] = False
-        for w in iter_scoped_targets(auth, target):
-            run_coro(w.acc_id, w.stop_audio())
-    return jsonify({"ok": True})
-
-
-@app.route("/api/variables", methods=["POST"])
-def save_var():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
-    key = (data.get("key") or "").strip()
-    if not key:
-        return jsonify({"error": "Key required"}), 400
-    with LOCK:
-        VARIABLES[key] = data.get("value", "")
-        save_json_file(VARS_FILE, VARIABLES)
-    return jsonify({"ok": True})
-
-
-@app.route("/api/variables/<key>", methods=["DELETE"])
-def delete_var(key):
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    with LOCK:
-        VARIABLES.pop(key, None)
-        save_json_file(VARS_FILE, VARIABLES)
-    return jsonify({"ok": True})
-
-
-@app.route("/api/logs/clear", methods=["POST"])
-def clear_logs():
-    auth = get_auth_user()
-    if not auth:
-        return jsonify({"error": "Unauthorized"}), 401
-    with LOCK:
-        LOGS.clear()
-    return jsonify({"ok": True})
-
-
-init_persistence()
-restore_saved_workers()
-
-if __name__ == "__main__":
-    port = int(os.getenv("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port)
+@require_auth("admin")
+def api_clear_accounts():
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts
