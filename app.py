@@ -99,7 +99,7 @@ def sync_config_branding(dashboard_name: str, bot_name: Optional[str] = None) ->
             "globalBotCap": 250,
         },
     )
-    cfg["dashboardName"] = (dashboard_name or "").strip() or DEFAULT_DASHBOARD_NAME
+    cfg["dashboardName"] = dashboard_name.strip() or DEFAULT_DASHBOARD_NAME
     if bot_name is not None and bot_name.strip():
         cfg["botName"] = bot_name.strip()
     elif not cfg.get("botName"):
@@ -225,7 +225,7 @@ def build_ffmpeg_options(volume: float, audio_filter: str) -> Tuple[str, str]:
     elif flt == "mono":
         filters.append("pan=mono|c0=0.5*c0+0.5*c1")
     before_opts = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
-    opts = f"-vn -af \"{','.join(filters)}\""
+    opts = f"-vn -af \"{' ,'.join(filters).replace(' ,', ',')}\""
     return before_opts, opts
 
 
@@ -379,12 +379,25 @@ class SelfBotWorker:
             except Exception as exc:
                 self.connected = False
                 self.last_error = str(exc)
+                err_low = self.last_error.lower()
+                is_bad_token = any(
+                    k in err_low
+                    for k in ("improper token", "401", "unauthorized", "invalid token")
+                )
                 self.manager.update_account_runtime(
                     self.account_id,
-                    status="error",
+                    status="invalid_token" if is_bad_token else "error",
                     error=self.last_error,
                 )
                 add_log("error", f"Worker error: {exc}", self.account_id)
+                if is_bad_token:
+                    add_log(
+                        "warn",
+                        "Quarantining worker for invalid token; remove and re-add after rotation",
+                        self.account_id,
+                    )
+                    self.stop_requested = True
+                    break
 
             if self.stop_requested:
                 break
@@ -575,7 +588,7 @@ class SwarmManager:
     def start_workers_from_disk(self) -> None:
         data = read_json(ACCOUNTS_FILE, {"accounts": []})
         for acc in data.get("accounts", []):
-            if acc.get("token"):
+            if acc.get("token") and acc.get("status") != "invalid_token":
                 self.ensure_worker(acc["id"], acc["token"])
 
     def ensure_worker(self, account_id: str, token: str) -> SelfBotWorker:
@@ -866,11 +879,7 @@ def api_state():
 
     cfg = read_json(
         CONFIG_FILE,
-        {
-            "dashboardName": DEFAULT_DASHBOARD_NAME,
-            "botName": DEFAULT_DASHBOARD_NAME,
-            "globalBotCap": 250,
-        },
+        {"dashboardName": DEFAULT_DASHBOARD_NAME, "botName": DEFAULT_DASHBOARD_NAME, "globalBotCap": 250},
     )
     users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
     all_users = users_data.get("users", {})
@@ -888,7 +897,7 @@ def api_state():
 
     servers: List[Dict[str, Any]] = []
     seen_guilds = set()
-    for _, worker in swarm.workers.items():
+    for acc_id, worker in swarm.workers.items():
         if not worker.client or not worker.connected:
             continue
         for g in getattr(worker.client, "guilds", []):
@@ -1087,7 +1096,7 @@ def api_presence():
         presence["stay_24_7"] = bool(payload["stay_24_7"])
     atomic_write_json(VARIABLES_FILE, vars_data)
 
-    for _, worker in list(swarm.workers.items()):
+    for acc_id, worker in list(swarm.workers.items()):
         if worker.connected and worker.loop:
             try:
                 worker.run_coro(worker._apply_presence(presence), timeout=8)
