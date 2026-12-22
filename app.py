@@ -31,6 +31,7 @@ ACCOUNTS_FILE = DATA_DIR / "accounts.json"
 VARIABLES_FILE = DATA_DIR / "variables.json"
 CONFIG_FILE = BASE_DIR / "config.json"
 
+DEFAULT_DASHBOARD_NAME = "HUKUM DASHBORD"
 DEFAULT_ADMIN_USER = "HUKUM"
 DEFAULT_ADMIN_PASS = "HUKUM143"
 
@@ -93,12 +94,12 @@ def sync_config_branding(dashboard_name: str, bot_name: Optional[str] = None) ->
     cfg = read_json(
         CONFIG_FILE,
         {
-            "dashboardName": "SwarmOps Command",
-            "botName": "SelfBot Swarm",
+            "dashboardName": DEFAULT_DASHBOARD_NAME,
+            "botName": DEFAULT_DASHBOARD_NAME,
             "globalBotCap": 250,
         },
     )
-    cfg["dashboardName"] = dashboard_name.strip() or "SwarmOps Command"
+    cfg["dashboardName"] = (dashboard_name or "").strip() or DEFAULT_DASHBOARD_NAME
     if bot_name is not None and bot_name.strip():
         cfg["botName"] = bot_name.strip()
     elif not cfg.get("botName"):
@@ -141,7 +142,7 @@ def migrate_user_identity(old_username: str, new_username: str, new_password: Op
             "role": "admin",
             "quota": 250,
             "parent": None,
-            "dashboard_name": "SwarmOps Command",
+            "dashboard_name": DEFAULT_DASHBOARD_NAME,
             "created_at": utc_now(),
         }
     if new_password:
@@ -151,8 +152,8 @@ def migrate_user_identity(old_username: str, new_username: str, new_password: Op
 
 def bootstrap_storage() -> None:
     cfg = sync_config_branding(
-        os.environ.get("DASHBOARD_NAME", "SwarmOps Command"),
-        os.environ.get("BOT_NAME", "SelfBot Swarm"),
+        os.environ.get("DASHBOARD_NAME", DEFAULT_DASHBOARD_NAME),
+        os.environ.get("BOT_NAME", DEFAULT_DASHBOARD_NAME),
     )
     users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
     users = users_data.setdefault("users", {})
@@ -224,7 +225,7 @@ def build_ffmpeg_options(volume: float, audio_filter: str) -> Tuple[str, str]:
     elif flt == "mono":
         filters.append("pan=mono|c0=0.5*c0+0.5*c1")
     before_opts = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
-    opts = f"-vn -af \"{' ,'.join(filters).replace(' ,', ',')}\""
+    opts = f"-vn -af \"{','.join(filters)}\""
     return before_opts, opts
 
 
@@ -819,7 +820,7 @@ def api_users():
         "role": role if role in ROLE_HIERARCHY else "user",
         "quota": quota,
         "parent": actor_name,
-        "dashboard_name": actor.get("dashboard_name", "SwarmOps Command"),
+        "dashboard_name": actor.get("dashboard_name", DEFAULT_DASHBOARD_NAME),
         "created_at": utc_now(),
     }
     atomic_write_json(USERS_FILE, users_data)
@@ -863,7 +864,14 @@ def api_state():
     user: Dict[str, Any] = request.current_user  # type: ignore[attr-defined]
     role = user.get("role", "user")
 
-    cfg = read_json(CONFIG_FILE, {"dashboardName": "SwarmOps Command", "botName": "SelfBot Swarm", "globalBotCap": 250})
+    cfg = read_json(
+        CONFIG_FILE,
+        {
+            "dashboardName": DEFAULT_DASHBOARD_NAME,
+            "botName": DEFAULT_DASHBOARD_NAME,
+            "globalBotCap": 250,
+        },
+    )
     users_data = read_json(USERS_FILE, {"users": {}, "sessions": {}})
     all_users = users_data.get("users", {})
     acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
@@ -880,7 +888,7 @@ def api_state():
 
     servers: List[Dict[str, Any]] = []
     seen_guilds = set()
-    for acc_id, worker in swarm.workers.items():
+    for _, worker in swarm.workers.items():
         if not worker.client or not worker.connected:
             continue
         for g in getattr(worker.client, "guilds", []):
@@ -905,11 +913,11 @@ def api_state():
     with STATE_LOCK:
         logs = list(LOG_BUFFER)[-120:]
 
-    dash_name = user.get("dashboard_name") or cfg.get("dashboardName") or "SwarmOps Command"
+    dash_name = user.get("dashboard_name") or cfg.get("dashboardName") or DEFAULT_DASHBOARD_NAME
     return jsonify({
         "dashboard": {
             "name": dash_name,
-            "bot_name": cfg.get("botName", "SelfBot Swarm"),
+            "bot_name": cfg.get("botName", DEFAULT_DASHBOARD_NAME),
             "global_bot_cap": int(cfg.get("globalBotCap", 250)),
         },
         "role": role,
@@ -1018,4 +1026,199 @@ def api_delete_account(account_id: str):
 @app.route("/api/accounts/clear", methods=["POST"])
 @require_auth("admin")
 def api_clear_accounts():
-    acc_data = read_json(ACCOUNTS_FILE, {"accounts
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+    for acc in acc_data.get("accounts", []):
+        swarm.stop_worker(acc["id"])
+    acc_data["accounts"] = []
+    atomic_write_json(ACCOUNTS_FILE, acc_data)
+    add_log("warn", "All accounts cleared by admin")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/vc/<action>", methods=["POST"])
+@require_auth("user")
+def api_vc_control(action: str):
+    payload = request.get_json(silent=True) or {}
+    account_ids = payload.get("account_ids") or []
+    guild_id = str(payload.get("guild_id") or "")
+    channel_id = str(payload.get("channel_id") or "")
+
+    acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+    targets = [a for a in acc_data.get("accounts", []) if not account_ids or a["id"] in account_ids]
+
+    results = []
+    for acc in targets:
+        acc_id = acc["id"]
+        worker = swarm.workers.get(acc_id)
+        if not worker or not worker.connected:
+            results.append({"account_id": acc_id, "ok": False, "error": "Worker offline"})
+            continue
+        try:
+            if action == "join":
+                worker.run_coro(worker._join_vc(guild_id, channel_id))
+            elif action == "leave":
+                worker.run_coro(worker._leave_vc())
+            elif action == "mute":
+                worker.run_coro(worker._set_voice_flags(self_mute=True))
+            elif action == "unmute":
+                worker.run_coro(worker._set_voice_flags(self_mute=False))
+            elif action == "deafen":
+                worker.run_coro(worker._set_voice_flags(self_deaf=True))
+            elif action == "undeafen":
+                worker.run_coro(worker._set_voice_flags(self_deaf=False))
+            else:
+                return jsonify({"error": "Unknown VC action"}), 400
+            results.append({"account_id": acc_id, "ok": True})
+        except Exception as exc:
+            results.append({"account_id": acc_id, "ok": False, "error": str(exc)})
+    return jsonify({"action": action, "results": results})
+
+
+@app.route("/api/presence", methods=["POST"])
+@require_auth("user")
+def api_presence():
+    payload = request.get_json(silent=True) or {}
+    vars_data = read_json(VARIABLES_FILE, {})
+    presence = vars_data.setdefault("presence", {})
+    for key in ("status", "activity_type", "activity_text"):
+        if key in payload:
+            presence[key] = payload[key]
+    if "stay_24_7" in payload:
+        presence["stay_24_7"] = bool(payload["stay_24_7"])
+    atomic_write_json(VARIABLES_FILE, vars_data)
+
+    for _, worker in list(swarm.workers.items()):
+        if worker.connected and worker.loop:
+            try:
+                worker.run_coro(worker._apply_presence(presence), timeout=8)
+            except Exception:
+                pass
+    add_log("info", f"Presence updated: {presence.get('status')} | {presence.get('activity_text', '')}")
+    return jsonify({"ok": True, "presence": presence})
+
+
+@app.route("/api/invites/join", methods=["POST"])
+@require_auth("user")
+def api_join_invites():
+    payload = request.get_json(silent=True) or {}
+    account_ids = payload.get("account_ids") or []
+    invites = payload.get("invites") or []
+    if isinstance(invites, str):
+        invites = [x.strip() for x in invites.splitlines() if x.strip()]
+    delay_sec = float(payload.get("delay_sec", 4.0))
+
+    if not invites:
+        return jsonify({"error": "No invite codes provided"}), 400
+    if not account_ids:
+        acc_data = read_json(ACCOUNTS_FILE, {"accounts": []})
+        account_ids = [a["id"] for a in acc_data.get("accounts", [])]
+
+    threading.Thread(
+        target=swarm.join_invites_paced,
+        args=(account_ids, invites, delay_sec),
+        daemon=True,
+    ).start()
+    return jsonify({"ok": True, "queued_accounts": len(account_ids), "invites": len(invites)})
+
+
+@app.route("/api/audio/upload", methods=["POST"])
+@require_auth("user")
+def api_audio_upload():
+    file = request.files.get("file")
+    if not file or not file.filename:
+        return jsonify({"error": "No file provided"}), 400
+    safe_name = secure_filename(file.filename)
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_AUDIO_EXTS:
+        return jsonify({"error": "Unsupported audio format"}), 400
+    dest = UPLOADS_DIR / safe_name
+    file.save(str(dest))
+    add_log("info", f"Uploaded audio file: {safe_name}")
+    return jsonify({"ok": True, "filename": safe_name, "source": f"upload:{safe_name}"})
+
+
+@app.route("/api/audio/control", methods=["POST"])
+@require_auth("user")
+def api_audio_control():
+    payload = request.get_json(silent=True) or {}
+    action = (payload.get("action") or "play").lower()
+    vars_data = read_json(VARIABLES_FILE, {})
+    audio = vars_data.setdefault("audio", {})
+
+    if "volume" in payload:
+        audio["volume"] = max(0.0, min(2.5, float(payload["volume"])))
+    if "loop" in payload:
+        audio["loop"] = bool(payload["loop"])
+    if "filter" in payload:
+        audio["filter"] = str(payload["filter"])
+    if "target_account_id" in payload:
+        audio["target_account_id"] = payload["target_account_id"]
+    if "source" in payload and payload["source"]:
+        audio["source"] = str(payload["source"])
+
+    if action == "stop":
+        audio["playing"] = False
+        atomic_write_json(VARIABLES_FILE, vars_data)
+        for worker in swarm.workers.values():
+            if worker.voice_client and worker.voice_client.is_playing():
+                worker.voice_client.stop()
+        return jsonify({"ok": True, "audio": audio})
+
+    target_id = audio.get("target_account_id")
+    worker = swarm.workers.get(target_id) if target_id else next(
+        (w for w in swarm.workers.values() if w.voice_client and w.voice_client.is_connected()),
+        None,
+    )
+    if not worker:
+        return jsonify({"error": "No voice-connected worker available"}), 400
+
+    try:
+        playable_url, src_type, title = resolve_audio_source(audio.get("source", ""))
+        audio["source_type"] = src_type
+        audio["title"] = title
+        audio["playing"] = True
+        audio["target_account_id"] = worker.account_id
+        atomic_write_json(VARIABLES_FILE, vars_data)
+
+        worker.run_coro(
+            worker._play_audio(
+                playable_url,
+                float(audio.get("volume", 0.65)),
+                bool(audio.get("loop", True)),
+                str(audio.get("filter", "none")),
+            )
+        )
+        add_log("info", f"Playing '{title}' ({audio.get('filter', 'none')})", worker.account_id)
+        return jsonify({"ok": True, "audio": audio})
+    except Exception as exc:
+        audio["playing"] = False
+        atomic_write_json(VARIABLES_FILE, vars_data)
+        add_log("error", f"Audio control failed: {exc}", worker.account_id)
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/screen-share", methods=["POST"])
+@require_auth("user")
+def api_screen_share():
+    username: str = request.current_username  # type: ignore[attr-defined]
+    payload = request.get_json(silent=True) or {}
+    vars_data = read_json(VARIABLES_FILE, {})
+    ss = vars_data.setdefault("screen_share", {})
+
+    for k in ("active", "guild_id", "channel_id", "stream_key", "label"):
+        if k in payload:
+            ss[k] = bool(payload[k]) if k == "active" else str(payload[k])
+    ss["updated_by"] = username
+    atomic_write_json(VARIABLES_FILE, vars_data)
+    add_log("info", f"Go-Live state -> active={ss.get('active')} ({ss.get('label', 'Go-Live Feed')})")
+    return jsonify({"ok": True, "screen_share": ss})
+
+
+bootstrap_storage()
+if os.environ.get("DISABLE_AUTO_WORKERS", "0") != "1":
+    threading.Thread(target=swarm.start_workers_from_disk, daemon=True).start()
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8080"))
+    app.run(host="0.0.0.0", port=port, debug=False)
